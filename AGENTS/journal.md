@@ -59,7 +59,11 @@
   backticks inside HTML attribute values hide `sdonclick`. Markdown is now read
   whole. A code example that shows a script tag or event attribute is refused
   and can be written escaped: re-implementing the importer's Markdown parser to
-  tell code from raw HTML is how such holes open.
+  tell code from raw HTML is how such holes open. Tags Python's parser skips
+  (unterminated, `< script>`) are caught by a quote-aware attribute scanner
+  (`util.tag_attribute_names`). A seventh pass found no bypass; its one
+  false positive (a regex crossing quoted values) is why the scanner is
+  quote-aware.
 - Qualification: reading a new embedded Impress chart from the harness's own
   UNO connection could race its load. The check now waits up to 5 s for it.
 - Known limit, documented: `office_python`'s time limit stops Python code, not

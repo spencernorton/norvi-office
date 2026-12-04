@@ -262,7 +262,9 @@ class AccessTests(unittest.TestCase):
         # inside attribute values once hid an event attribute from a code-span filter.
         for sample in ("<a href=h onclick=x", "< script>x</script>", '<a/onclick="x">y</a>', "<svg/onload=x>"):
             self.assertTrue(self.util.carries_html_code(sample), sample)
-        for sample in ("<p>Use 3 < 4 and 5 > 2.</p>", '<p data-onboarding="1">x</p>'):
+        for sample in ("<p>Use 3 < 4 and 5 > 2.</p>", '<p data-onboarding="1">x</p>',
+                       '<p title="Set onboarding=done after orientation.">Welcome</p>',
+                       "<p>When x < y, set onboarding=done.</p>"):
             self.assertFalse(self.util.carries_html_code(sample), sample)
         for sample in ('Text <a onclick="x">y</a>', 'Use `<a onclick="x">` in HTML.', "    <script>alert(1)</script>",
                        '<p title="`"><a href="https://example.org" sdonclick="Standard.Module1.Main">Go</a>'

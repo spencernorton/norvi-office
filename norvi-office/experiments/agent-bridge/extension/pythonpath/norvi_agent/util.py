@@ -47,10 +47,43 @@ def carries_script_url(value):
 
 # Attributes that bind code in HTML, including LibreOffice's own sdon… events and sdlibrary/sdmodule Basic.
 EVENT_ATTRIBUTE = re.compile(r"(?i)^(?:on[a-z]+|sdon[a-z]+|sdevent[\w-]*|sdlibrary|sdmodule)$")
-# The same inside anything tag-shaped, closed or not, for markup a lenient importer may accept and Python's
-# parser does not see as a tag ("<a href=x onclick=y" at the end, "< script>").
-TAG_CODE = re.compile(r"(?is)<\s*script\b|<\s*[a-z][^<>]*?[\s/\"'](?:on[a-z]+|sdon[a-z]+|sdevent[\w-]*|sdlibrary"
-                      r"|sdmodule)\s*=")
+# A tag starts with < and a name that ends at a space, a slash, > or the end; "x < y," is not a tag.
+TAG_START = re.compile(r"<\s*([a-z][a-z0-9-]*)(?=[\s/>]|$)", re.I)
+SPACE = " \t\r\n\f"
+
+
+def tag_attribute_names(text):
+    """The attribute names of every tag, closed or not, read as a lenient HTML parser would: quoted values are
+    skipped, so words inside them never count as attributes. Covers markup Python's parser does not treat as a
+    tag, such as an unterminated "<a href=x onclick=y" at the end."""
+    size = len(text)
+    for start in TAG_START.finditer(text):
+        i = start.end()
+        while i < size and text[i] != ">":
+            if text[i] in SPACE or text[i] in "/=":
+                i += 1
+                continue
+            if text[i] in "\"'":
+                end = text.find(text[i], i + 1)
+                i = size if end < 0 else end + 1
+                continue
+            j = i
+            while j < size and text[j] not in SPACE and text[j] not in "/>=\"'":
+                j += 1
+            yield text[i:j]
+            i = j
+            while i < size and text[i] in SPACE:
+                i += 1
+            if i < size and text[i] == "=":
+                i += 1
+                while i < size and text[i] in SPACE:
+                    i += 1
+                if i < size and text[i] in "\"'":
+                    end = text.find(text[i], i + 1)
+                    i = size if end < 0 else end + 1
+                else:
+                    while i < size and text[i] not in SPACE and text[i] != ">":
+                        i += 1
 
 
 def carries_html_code(text):
@@ -62,7 +95,7 @@ def carries_html_code(text):
 
     if not isinstance(text, str):
         return False
-    if TAG_CODE.search(text):
+    if re.search(r"(?i)<\s*script\b", text) or any(EVENT_ATTRIBUTE.match(name) for name in tag_attribute_names(text)):
         return True
 
     class Tags(HTMLParser):
