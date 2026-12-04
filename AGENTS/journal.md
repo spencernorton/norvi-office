@@ -55,6 +55,11 @@
   - False positives from squeezing out every space, and from matching
     `on…=` in plain text. Now only tabs and line breaks are dropped, and event
     attributes are found by parsing real start tags, with Markdown code skipped.
+- A sixth pass found a hole in the fifth fix: skipping Markdown code spans let
+  backticks inside HTML attribute values hide `sdonclick`. Markdown is now read
+  whole. A code example that shows a script tag or event attribute is refused
+  and can be written escaped: re-implementing the importer's Markdown parser to
+  tell code from raw HTML is how such holes open.
 - Qualification: reading a new embedded Impress chart from the harness's own
   UNO connection could race its load. The check now waits up to 5 s for it.
 - Known limit, documented: `office_python`'s time limit stops Python code, not

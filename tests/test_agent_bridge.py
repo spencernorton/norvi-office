@@ -257,10 +257,17 @@ class AccessTests(unittest.TestCase):
         for sample in ("<p>Hello</p>", '<a href="https://example.org">site</a>', '<td sdval="3" sdnum="1033">3</td>',
                        "<p>Set onboarding=done after orientation.</p>", '&lt;a onclick="x"&gt;'):
             self.assertFalse(self.util.carries_html_code(sample), sample)
-        for sample in ("Set onboarding=done after orientation.", 'Use `<a onclick="x">` in HTML.',
-                       "```\n<script>x</script>\n```"):
-            self.assertFalse(self.util.carries_html_code(sample, markdown=True), sample)
-        self.assertTrue(self.util.carries_html_code('Text <a onclick="x">y</a>', markdown=True))
+        self.assertFalse(self.util.carries_html_code("Set onboarding=done after orientation."))
+        # Markdown is read whole: an example that shows such a tag is refused, never parsed apart. Backticks
+        # inside attribute values once hid an event attribute from a code-span filter.
+        for sample in ("<a href=h onclick=x", "< script>x</script>", '<a/onclick="x">y</a>', "<svg/onload=x>"):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
+        for sample in ("<p>Use 3 < 4 and 5 > 2.</p>", '<p data-onboarding="1">x</p>'):
+            self.assertFalse(self.util.carries_html_code(sample), sample)
+        for sample in ('Text <a onclick="x">y</a>', 'Use `<a onclick="x">` in HTML.', "    <script>alert(1)</script>",
+                       '<p title="`"><a href="https://example.org" sdonclick="Standard.Module1.Main">Go</a>'
+                       '<span title="`"></span></p>'):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
 
     def test_a_shared_or_linked_runtime_folder_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:

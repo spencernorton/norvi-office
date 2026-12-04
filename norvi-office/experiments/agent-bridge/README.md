@@ -55,6 +55,9 @@ There are 26 tools. `--profile compact` exposes 8, and `office_batch` still reac
     local files only.
   - Agents cannot write macro, script or Office command URLs into a document at all, whichever tool or field
     carries them: links, HTML or Markdown content, HYPERLINK formulas, raw properties or command arguments.
+    Encoded forms (HTML entities, Markdown escapes, percent-encoding) count too.
+  - HTML and Markdown content cannot hold script elements or event attributes. Markdown is read whole, so even a
+    code example that shows such a tag is refused; write it escaped (`&lt;script&gt;`).
   - `office_status` lists every open document, but shows selected text only for documents the agent may read.
 - **Reversible**
   - Every tool call is one undo step named "Agent: …". A batch is one step.

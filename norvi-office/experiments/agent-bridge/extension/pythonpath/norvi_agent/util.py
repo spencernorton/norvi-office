@@ -47,18 +47,23 @@ def carries_script_url(value):
 
 # Attributes that bind code in HTML, including LibreOffice's own sdon… events and sdlibrary/sdmodule Basic.
 EVENT_ATTRIBUTE = re.compile(r"(?i)^(?:on[a-z]+|sdon[a-z]+|sdevent[\w-]*|sdlibrary|sdmodule)$")
+# The same inside anything tag-shaped, closed or not, for markup a lenient importer may accept and Python's
+# parser does not see as a tag ("<a href=x onclick=y" at the end, "< script>").
+TAG_CODE = re.compile(r"(?is)<\s*script\b|<\s*[a-z][^<>]*?[\s/\"'](?:on[a-z]+|sdon[a-z]+|sdevent[\w-]*|sdlibrary"
+                      r"|sdmodule)\s*=")
 
 
-def carries_html_code(text, markdown=False):
-    """True when HTML (or HTML inside Markdown) has a script element or an event attribute on a real tag.
-    Plain text such as "onboarding=done", and Markdown code spans and blocks, are not tags."""
+def carries_html_code(text):
+    """True when HTML, or HTML inside Markdown, has a script element or an event attribute on a real tag.
+    Plain text such as "onboarding=done" is not a tag. Markdown is read whole: telling code from raw HTML would
+    mean re-implementing the importer's parser, and a mismatch is a way through. A code example that shows such
+    a tag is refused too; it can be written escaped (&lt;script&gt;)."""
     from html.parser import HTMLParser
 
     if not isinstance(text, str):
         return False
-    if markdown:
-        text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1", "", text)
-        text = re.sub(r"(`+)[^`]*?\1", "", text)
+    if TAG_CODE.search(text):
+        return True
 
     class Tags(HTMLParser):
         found = False

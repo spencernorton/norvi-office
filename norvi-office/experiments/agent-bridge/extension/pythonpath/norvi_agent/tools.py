@@ -98,7 +98,7 @@ def refuse_script_urls(name, args):
     if isinstance(content, str):
         # The format Writer will import with, guessed the same way when the agent gives none.
         fmt = writer.guess_format(content, args.get("format"))
-        if fmt in ("html", "markdown") and carries_html_code(content, markdown=fmt == "markdown"):
+        if fmt in ("html", "markdown") and carries_html_code(content):
             raise ToolError("HTML and Markdown content cannot contain script elements or event attributes "
                             "(onclick=, sdonclick=...). Remove them; links and formatting are fine.", "script_url")
 
