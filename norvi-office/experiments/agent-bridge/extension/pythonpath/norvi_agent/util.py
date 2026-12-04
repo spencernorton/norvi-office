@@ -47,8 +47,9 @@ def carries_script_url(value):
 
 # Attributes that bind code in HTML, including LibreOffice's own sdon… events and sdlibrary/sdmodule Basic.
 EVENT_ATTRIBUTE = re.compile(r"(?i)^(?:on[a-z]+|sdon[a-z]+|sdevent[\w-]*|sdlibrary|sdmodule)$")
-# A tag starts with < and a name that ends at a space, a slash, > or the end; "x < y," is not a tag.
-TAG_START = re.compile(r"<\s*([a-z][a-z0-9-]*)(?=[\s/>]|$)", re.I)
+# A tag starts with < directly followed by a name that ends at a space, a slash, > or the end, as LibreOffice's
+# HTML tokenizer reads it; "x < y" is not a tag.
+TAG_START = re.compile(r"<([a-z][a-z0-9-]*)(?=[\s/>]|$)", re.I)
 SPACE = " \t\r\n\f"
 
 

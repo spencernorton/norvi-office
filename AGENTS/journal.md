@@ -69,6 +69,9 @@
   A ninth pass showed LibreOffice's HTML importer rewinds an unterminated tag
   and parses what it held, so an event hidden in an unclosed quote got through.
   Content that ends inside a tag or a quoted value is now refused (fail closed).
+  A tenth pass found no bypass, and one false positive: "x < y" read as an
+  unclosed tag. Tags now start as LibreOffice's tokenizer starts them, with a
+  letter right after `<`.
 - Qualification: reading a new embedded Impress chart from the harness's own
   UNO connection could race its load. The check now waits up to 5 s for it.
 - Known limit, documented: `office_python`'s time limit stops Python code, not

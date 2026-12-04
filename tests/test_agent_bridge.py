@@ -265,7 +265,8 @@ class AccessTests(unittest.TestCase):
         for sample in ("<p>Use 3 < 4 and 5 > 2.</p>", '<p data-onboarding="1">x</p>',
                        '<p title="Set onboarding=done after orientation.">Welcome</p>',
                        "<p>When x < y, set onboarding=done.</p>",
-                       '<p title="If x < y then continue onboarding tomorrow">Welcome</p>'):
+                       '<p title="If x < y then continue onboarding tomorrow">Welcome</p>',
+                       "# Comparison\n\nUse x < y"):
             self.assertFalse(self.util.carries_html_code(sample), sample)
         self.assertTrue(self.util.carries_html_code("<p title=x <a onclick=y>"))
         # LibreOffice's importer rewinds an unterminated tag and parses what it held, so content that ends inside
