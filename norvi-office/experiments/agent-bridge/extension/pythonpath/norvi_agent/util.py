@@ -55,9 +55,14 @@ SPACE = " \t\r\n\f"
 def tag_attribute_names(text):
     """The attribute names of every tag, closed or not, read as a lenient HTML parser would: quoted values are
     skipped, so words inside them never count as attributes. Covers markup Python's parser does not treat as a
-    tag, such as an unterminated "<a href=x onclick=y" at the end."""
+    tag, such as an unterminated "<a href=x onclick=y" at the end. One forward pass: each character is read once,
+    and the next tag is looked for only after the end of this one, never inside text already consumed."""
     size = len(text)
-    for start in TAG_START.finditer(text):
+    position = 0
+    while position < size:
+        start = TAG_START.search(text, position)
+        if start is None:
+            return
         i = start.end()
         while i < size and text[i] != ">":
             if text[i] in SPACE or text[i] in "/=":
@@ -84,6 +89,7 @@ def tag_attribute_names(text):
                 else:
                     while i < size and text[i] not in SPACE and text[i] != ">":
                         i += 1
+        position = i + 1
 
 
 def carries_html_code(text):

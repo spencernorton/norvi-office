@@ -264,8 +264,18 @@ class AccessTests(unittest.TestCase):
             self.assertTrue(self.util.carries_html_code(sample), sample)
         for sample in ("<p>Use 3 < 4 and 5 > 2.</p>", '<p data-onboarding="1">x</p>',
                        '<p title="Set onboarding=done after orientation.">Welcome</p>',
-                       "<p>When x < y, set onboarding=done.</p>"):
+                       "<p>When x < y, set onboarding=done.</p>",
+                       '<p title="If x < y then continue onboarding tomorrow">Welcome</p>'):
             self.assertFalse(self.util.carries_html_code(sample), sample)
+        self.assertTrue(self.util.carries_html_code("<p title=x <a onclick=y>"))
+
+    def test_html_checks_take_linear_time(self):
+        # The checks run on Office's main thread; repeated tag starts once made them quadratic (9 s for 24 KB).
+        import time
+        for text in ('<p title="' + "<a " * 100000 + '">Welcome</p>', "<a " * 100000):
+            started = time.monotonic()
+            self.util.carries_html_code(text)
+            self.assertLess(time.monotonic() - started, 1.0)
         for sample in ('Text <a onclick="x">y</a>', 'Use `<a onclick="x">` in HTML.', "    <script>alert(1)</script>",
                        '<p title="`"><a href="https://example.org" sdonclick="Standard.Module1.Main">Go</a>'
                        '<span title="`"></span></p>'):
