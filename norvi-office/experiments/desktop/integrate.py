@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 UUID = "norvi-office-preview@norvi.local"
+MOTION_UUID = "norvi-office-motion@norvi.local"
 APPS = ("calc", "writer", "impress", "draw", "base", "math", "startcenter")
 
 
@@ -46,6 +47,26 @@ def preview_shortcuts(home, data, desktop):
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def quiet_startup(text):
+    """Set StartupNotify=false in the main group of a desktop entry.
+
+    The launcher shows its own loading prompt. A shell startup sequence that
+    nothing activates, as happens whenever a running Office takes the request
+    over, keeps GNOME's busy cursor for its full 15 s timeout.
+    """
+    output = []
+    main = False
+    for line in text.splitlines():
+        if line.startswith("["):
+            main = line == "[Desktop Entry]"
+        elif main and line.startswith("StartupNotify="):
+            continue
+        output.append(line)
+        if main and line.startswith("Exec="):
+            output.append("StartupNotify=false")
+    return "\n".join(output) + "\n"
 
 
 def module_icon(assets, app):
@@ -87,10 +108,10 @@ def enabled():
     return ast.literal_eval(subprocess.check_output(["gsettings", "get", "org.gnome.shell", "enabled-extensions"], text=True).replace("@as ", ""))
 
 
-def activation(add):
-    values = [item for item in enabled() if item != UUID]
+def activation(add, uuid=UUID):
+    values = [item for item in enabled() if item != uuid]
     if add:
-        values.append(UUID)
+        values.append(uuid)
     subprocess.run(["gsettings", "set", "org.gnome.shell", "enabled-extensions", repr(values)], check=True)
 
 
@@ -165,7 +186,7 @@ def install(candidate, desktop_shortcuts=True):
                 fields = [a for a in args if a in ("%U", "%u", "%F", "%f")]
                 line = f'Exec="{wrapper}" --desktop --app {module} ' + " ".join(fields)
             lines.append(line)
-        content = ("\n".join(lines) + "\n").encode()
+        content = quiet_startup("\n".join(lines)).encode()
         payloads[target] = (content, 0o644)
         if desktop_shortcuts and desktop_dir.is_absolute() and desktop_dir != home:
             name = "Office" if app == "startcenter" else f"Office {app.title()}"
@@ -183,6 +204,22 @@ def install(candidate, desktop_shortcuts=True):
                 metadata.update(uuid=UUID, name="Norvi Office", description="Glass chrome for directly launched Norvi Office applications")
                 content = (json.dumps(metadata, indent=2) + "\n").encode()
             payloads[destination / relative] = (content, 0o644)
+    # Open equivalents for Office and Apple font names, for this user's session; an installed original
+    # still wins. The package ships the file without root configuration.
+    fonts_conf = root / "usr/share/fontconfig/conf.avail/30-norvi-office-fonts.conf"
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    if fonts_conf.is_file():
+        payloads[config_home / "fontconfig/conf.d/30-norvi-office-fonts.conf"] = (fonts_conf.read_bytes(), 0o644)
+    # Motion: fades and settles Office popups. Adds no geometry, input or content; the Shell loads a
+    # newly installed extension at the next login.
+    motion = root / "usr/share/norvi-office/experimental/motion"
+    motion_destination = data / "gnome-shell/extensions" / MOTION_UUID
+    if motion.is_dir():
+        if motion_destination.exists():
+            raise ValueError("An existing Office motion extension is unmanaged; preserved it")
+        for source in sorted(motion.rglob("*")):
+            if source.is_file() and "__pycache__" not in source.parts:
+                payloads[motion_destination / source.relative_to(motion)] = (source.read_bytes(), 0o644)
     for target, (content, _mode) in payloads.items():
         if target.is_symlink():
             raise ValueError(f"Refusing to replace a symlink: {target.name}")
@@ -232,6 +269,8 @@ def install(candidate, desktop_shortcuts=True):
         # stay disabled: replacing its files does not reload that module on
         # GNOME 50, and its preceding shader could mask new client pixels.
         activation(False)
+        if motion_destination.is_dir():
+            activation(True, MOTION_UUID)
         subprocess.run(["update-desktop-database", str(data / "applications")], check=True)
         refresh_icons(data)
     except Exception:
@@ -244,12 +283,58 @@ def install(candidate, desktop_shortcuts=True):
             elif target.is_file() and sha(target) == record["sha256"]:
                 target.unlink()
         activation(False)
+        activation(False, MOTION_UUID)
         prune_empty(destination)
+        prune_empty(motion_destination)
         refresh_icons(data)
         shutil.rmtree(state)
         raise
     print("Installed direct Office desktop launchers. Experimental compositor effects remain disabled.")
+    if motion_destination.is_dir():
+        print("Enabled Office motion; the Shell loads it at your next login.")
     print("Original LibreOffice profile retained. Undo: norvi-office-native-uninstall")
+
+
+def refresh_entries():
+    """Update launchers written by an earlier install in place; uninstall still restores the originals."""
+    _home, data, state = locations()
+    manifest_path = state / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    changed, preserved = [], []
+    for record in manifest["files"]:
+        target = Path(record["path"])
+        if record.get("removed") or target.suffix != ".desktop":
+            continue
+        if target.is_symlink() or not target.is_file() or sha(target) != record["sha256"]:
+            preserved.append(target)
+            continue
+        text = target.read_text()
+        updated = quiet_startup(text)
+        if updated == text:
+            continue
+        content = updated.encode()
+        with tempfile.TemporaryDirectory() as directory:
+            check = Path(directory) / target.name
+            check.write_bytes(content)
+            subprocess.run(["desktop-file-validate", str(check)], check=True)
+        temporary = target.with_name(target.name + ".norvi-native-tmp")
+        temporary.write_bytes(content)
+        temporary.chmod(target.stat().st_mode & 0o777)
+        temporary.replace(target)
+        record["sha256"] = hashlib.sha256(content).hexdigest()
+        changed.append(target)
+        # Replacing a Desktop copy drops its trusted flag.
+        if target.parent != data / "applications":
+            subprocess.run(["gio", "set", str(target), "metadata::trusted", "true"], check=False)
+        # Keep the record in step as each file lands, so an interruption cannot strand a launcher.
+        temporary = manifest_path.with_name("manifest.json.tmp")
+        temporary.write_text(json.dumps(manifest, indent=2) + "\n")
+        temporary.replace(manifest_path)
+    if changed:
+        subprocess.run(["update-desktop-database", str(data / "applications")], check=True)
+    for target in preserved:
+        print(f"Left {target.name} alone: it changed after installation")
+    print(f"Updated {len(changed)} Office launchers" if changed else "Office launchers are already up to date")
 
 
 def uninstall():
@@ -267,8 +352,10 @@ def uninstall():
             deleted.add(target)
         elif target.is_symlink() or not target.is_file() or sha(target) != record["sha256"]:
             raise ValueError(f"A managed file changed; preserved all files: {target.name}")
-    subprocess.run(["gnome-extensions", "disable", UUID], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    activation(False)
+    for uuid in (UUID, MOTION_UUID):
+        subprocess.run(["gnome-extensions", "disable", uuid], check=False, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        activation(False, uuid)
     for record in manifest["files"]:
         target = Path(record["path"])
         if target in deleted:
@@ -280,6 +367,7 @@ def uninstall():
         else:
             target.unlink()
     prune_empty(data / "gnome-shell/extensions" / UUID)
+    prune_empty(data / "gnome-shell/extensions" / MOTION_UUID)
     subprocess.run(["update-desktop-database", str(data / "applications")], check=True)
     refresh_icons(data)
     shutil.rmtree(state)
@@ -290,12 +378,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", nargs="?", type=Path)
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--refresh", action="store_true",
+                        help="Update existing launchers in place; edited ones are left alone")
     parser.add_argument("--no-desktop-shortcuts", action="store_true",
                         help="Install application-menu entries without adding desktop copies")
     args = parser.parse_args()
-    if not args.uninstall and args.candidate is None:
+    if not args.uninstall and not args.refresh and args.candidate is None:
         parser.error("Provide a locally qualified Debian candidate")
     try:
-        uninstall() if args.uninstall else install(args.candidate, not args.no_desktop_shortcuts)
+        if args.refresh:
+            refresh_entries()
+        elif args.uninstall:
+            uninstall()
+        else:
+            install(args.candidate, not args.no_desktop_shortcuts)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Office desktop integration: {error}\n")

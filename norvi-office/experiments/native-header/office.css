@@ -406,3 +406,32 @@ tooltip, tooltip.background {
   background-color: #33313c;
   color: @ink;
 }
+
+/* Motion. GTK ignores every transition when the desktop's enable-animations is
+ * off, so reduced-motion needs no rule of its own. A state change fades in over
+ * about 120 ms; a press lands faster (60 ms) so a click still feels immediate,
+ * and a release or mouse-out relaxes at the slower rate. GTK3 CSS cannot move or
+ * scale a widget, so this is colour, border, shadow and opacity only. It reaches
+ * the real GTK widgets of dialogs, side-panel pages, menus and the header; the
+ * ribbon and sidebar that LibreOffice draws itself repaint on state change and
+ * cannot animate from here. */
+button, check, radio, entry, spinbutton, spinbutton > button, combobox, switch, switch slider,
+row, menuitem, scale trough, scale highlight, scale slider, scrollbar slider,
+notebook > header > tabs > tab, headerbar.norvi-office-header button {
+  transition: background-color 120ms ease-out, background-image 140ms ease-out,
+    background-size 160ms ease-out, color 120ms ease-out, border-color 120ms ease-out,
+    box-shadow 140ms ease-out, opacity 140ms ease-out;
+}
+button:active, button:checked, spinbutton > button:active, menuitem:active, row:active,
+headerbar.norvi-office-header button:active {
+  transition-duration: 60ms;
+}
+/* A tab's underline grows from its centre rather than appearing. */
+notebook > header > tabs > tab {
+  background-image: linear-gradient(@accent, @accent);
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  background-size: 0 3px;
+}
+notebook > header > tabs > tab:checked { background-size: 38px 3px; }
+/* Tooltips and prompts fade through the compositor (norvi-office-motion). */

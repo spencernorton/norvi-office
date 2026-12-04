@@ -26,5 +26,23 @@ for app in writer calc impress draw base math; do
         test -s "$payload/usr/share/icons/hicolor/${size}x${size}/apps/norvi-office-$app.png"
     done
 done
+# The agent bridge, design pack, MCP server, open fonts and the font substitution file.
+for item in usr/share/norvi-office/extensions/NorviAgentBridge.oxt usr/share/norvi-office/extensions/NorviDesign.oxt \
+        usr/share/norvi-office/agent/norvi_office_mcp.py usr/share/norvi-office/agent/schemas.py usr/bin/norvi-office-mcp \
+        usr/share/fontconfig/conf.avail/30-norvi-office-fonts.conf usr/share/doc/norvi-office/fonts/SourceSerif4-OFL.txt; do
+    test -s "$payload/$item"
+done
+test "$(find "$payload/usr/share/fonts/truetype/norvi-office" -name '*.ttf' | wc -l)" -ge 11
+python3 - "$payload/usr/share/norvi-office/extensions" <<'PY'
+import sys, zipfile
+folder = sys.argv[1]
+bridge = set(zipfile.ZipFile(folder + "/NorviAgentBridge.oxt").namelist())
+design = set(zipfile.ZipFile(folder + "/NorviDesign.oxt").namelist())
+assert "pythonpath/norvi_agent/chart_styles.py" in bridge and "agent_bridge.py" in bridge
+assert "templates/Norvi/Report.ott" in design and "defaults/writer.ott" in design
+assert "Common.xcu" not in design, "font substitution belongs to the fontconfig file"
+PY
+test "$(NORVI_OFFICE_AGENT_SOCKET=/nonexistent python3 "$payload/usr/share/norvi-office/agent/norvi_office_mcp.py" tools | wc -l)" = 26
+test -d "$payload/usr/share/norvi-office/experimental/motion"
 cd /tmp
 xvfb-run -a dbus-run-session -- /usr/bin/python3 "$root/scripts/smoke_installed.py" "$payload" "$root/norvi-office/experiments/native-header/fixtures.py"

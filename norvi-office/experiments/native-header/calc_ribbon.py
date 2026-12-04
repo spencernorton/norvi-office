@@ -215,10 +215,30 @@ def localize_commands(config, app="calc"):
     return ET.tostring(tree, encoding="utf-8", xml_declaration=True)
 
 
-def preview_package(source, output, app="calc", icons_source=None, appearance="dark", accent=None):
+MANIFEST_NS = "http://openoffice.org/2001/manifest"
+
+
+def merged_manifest(base, extras):
+    """The base manifest with each extra extension's entries, their paths moved under its folder."""
+    root = ET.fromstring(base)
+    for folder, archive in extras:
+        extra = ET.fromstring(archive.read("META-INF/manifest.xml"))
+        for entry in extra:
+            path = entry.get(f"{{{MANIFEST_NS}}}full-path")
+            moved = ET.SubElement(root, f"{{{MANIFEST_NS}}}file-entry")
+            moved.set(f"{{{MANIFEST_NS}}}full-path", f"{folder}/{path}")
+            moved.set(f"{{{MANIFEST_NS}}}media-type", entry.get(f"{{{MANIFEST_NS}}}media-type"))
+    ET.register_namespace("manifest", MANIFEST_NS)
+    return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root)
+
+
+def preview_package(source, output, app="calc", icons_source=None, appearance="dark", accent=None, extras=()):
     """Build the disposable shared icon package with module-specific labels.
 
-    Icons drawn in the accent take the given desktop accent's colour.
+    Icons drawn in the accent take the given desktop accent's colour. `extras` are (folder, .oxt path)
+    pairs merged in under their own folder, so one managed package carries the agent bridge and the
+    design pack through the same refresh, backup and rollback. A component keeps its relative paths
+    (%origin%, pythonpath), and only its description and manifest are folded into the base package's.
     """
     if appearance not in ("dark", "light"):
         raise ValueError("Icon appearance must be dark or light")
@@ -263,17 +283,29 @@ def preview_package(source, output, app="calc", icons_source=None, appearance="d
                     themed.writestr(item, icons.read(item))
             for name, contents in replacements.items():
                 themed.writestr(name, contents)
-        with ZipFile(output, "x", ZIP_DEFLATED) as package:
-            for item in base.infolist():
-                if item.filename == theme:
-                    continue
-                contents = base.read(item)
-                if item.filename == "norvi_glass.xcu":
-                    contents = localize_commands(contents, app)
-                    if appearance == "light":
-                        contents = contents.replace(b">sifr_dark_svg<", b">sifr_svg<")
-                package.writestr(item, contents)
-            package.writestr(theme, bundle.getvalue())
+        opened = [(folder, ZipFile(path)) for folder, path in extras]
+        try:
+            with ZipFile(output, "x", ZIP_DEFLATED) as package:
+                for item in base.infolist():
+                    if item.filename == theme:
+                        continue
+                    contents = base.read(item)
+                    if item.filename == "norvi_glass.xcu":
+                        contents = localize_commands(contents, app)
+                        if appearance == "light":
+                            contents = contents.replace(b">sifr_dark_svg<", b">sifr_svg<")
+                    if item.filename == "META-INF/manifest.xml" and opened:
+                        contents = merged_manifest(contents, opened)
+                    package.writestr(item, contents)
+                package.writestr(theme, bundle.getvalue())
+                for folder, archive in opened:
+                    for item in archive.infolist():
+                        if item.filename in ("META-INF/manifest.xml", "description.xml") or item.is_dir():
+                            continue
+                        package.writestr(f"{folder}/{item.filename}", archive.read(item))
+        finally:
+            for _, archive in opened:
+                archive.close()
 
 
 def widget(kind, identifier, **properties):

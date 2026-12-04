@@ -60,6 +60,11 @@ def desktop(source, module, launcher, icon):
     for line in source.splitlines():
         if line.startswith("["):
             main = line == "[Desktop Entry]"
+        elif main and line.startswith("StartupNotify="):
+            # The loading prompt gives feedback. A startup sequence that nothing
+            # activates, as when a running Office takes the request over, keeps
+            # GNOME's busy cursor for its full 15 s timeout.
+            continue
         if main and line.startswith("Icon="):
             line = "Icon=" + str(icon)
         if line.startswith("Exec="):
@@ -74,6 +79,8 @@ def desktop(source, module, launcher, icon):
             if rest:
                 line += " " + " ".join(part if part in ("%U", "%u", "%F", "%f") else quote(part) for part in rest)
         output.append(line)
+        if main and line.startswith("Exec="):
+            output.append("StartupNotify=false")
     return "\n".join(output) + "\n"
 
 

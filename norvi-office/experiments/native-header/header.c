@@ -6,6 +6,10 @@
 #include <string.h>
 #include <unistd.h>
 #include "glass_pixels.h"
+#include "smooth_scroll.h"
+
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "norvi-office"
 
 typedef struct {
     gint refs;
@@ -1002,6 +1006,8 @@ static gboolean engine_qualified(const char *version) {
     return FALSE;
 }
 
+static void scroll_install(void);
+
 static gboolean child_added(GSignalInvocationHint *hint, guint count,
         const GValue *values, gpointer data) {
     (void)hint;
@@ -1020,6 +1026,7 @@ static gboolean child_added(GSignalInvocationHint *hint, guint count,
     if (!engine_qualified(g_object_get_data(G_OBJECT(window), "libo-version")))
         return TRUE;
 
+    scroll_install();
     Header *header = g_new0(Header, 1);
     header->refs = 1;
     header->identity = g_uuid_string_random();
@@ -1167,6 +1174,247 @@ static gboolean menu_activation(GSignalInvocationHint *hint, guint count,
     return TRUE;
 }
 
+/* Smooth wheel scrolling in documents.
+ *
+ * A wheel click reaches GTK as one discrete GDK_SCROLL_UP/DOWN/LEFT/RIGHT,
+ * which LibreOffice turns into a jump of three lines. LibreOffice already
+ * handles GDK_SCROLL_SMOOTH deltas (the touchpad path): it sums them, scales
+ * by 120 and carries the fraction of a line it could not scroll. So a click is
+ * replayed here as a short run of smooth events that add up to exactly one
+ * click. Only plain wheel clicks over a document of a header-managed window are
+ * taken. Ctrl, Shift, Alt and Super clicks (zoom, sideways scrolling), every
+ * smooth or touchpad event, the ribbon, the sidebar and dialogs pass through
+ * untouched, and nothing is taken when the document cannot be located. */
+/* One click is spent over this long. NORVI_OFFICE_SCROLL_MS (60 to 2000) lets a
+ * lab stretch it to sample the motion; users keep the default. */
+static gint64 scroll_duration_us = 180 * 1000;
+#define SCROLL_MODS (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_META_MASK)
+
+typedef struct {
+    GtkWidget *toplevel;
+    GdkWindow *window;
+    GdkDevice *device;
+    ScrollAxis horizontal, vertical;
+    gdouble x, y, x_root, y_root;
+    guint state;
+    guint32 time;
+    gint64 time_at;
+    guint tick;
+    ChromeRect document;
+    gint64 document_at;
+} SmoothScroll;
+static SmoothScroll smooth_scroll;
+
+static gboolean scroll_document_role(AtkRole role) {
+    return role == ATK_ROLE_DOCUMENT_TEXT || role == ATK_ROLE_DOCUMENT_SPREADSHEET ||
+        role == ATK_ROLE_DOCUMENT_PRESENTATION || role == ATK_ROLE_DOCUMENT_FRAME;
+}
+
+/* Chrome containers only; stops at the document and never walks into it. */
+static gboolean scroll_find_document(HeaderCall *call, AtkObject *object, guint depth, ChromeRect *rect) {
+    if (!header_call_live(call))
+        return FALSE;
+    AtkRole role = atk_object_get_role(object);
+    if (!header_call_live(call))
+        return FALSE;
+    if (scroll_document_role(role))
+        return chrome_rect(call, object, rect);
+    if (depth >= 7 || (role != ATK_ROLE_FRAME && role != ATK_ROLE_PANEL && role != ATK_ROLE_FILLER &&
+            role != ATK_ROLE_ROOT_PANE && role != ATK_ROLE_SPLIT_PANE && role != ATK_ROLE_LAYERED_PANE))
+        return FALSE;
+    gint children = atk_object_get_n_accessible_children(object);
+    if (!header_call_live(call) || children < 0 || children > 64)
+        return FALSE;
+    for (gint i = 0; header_call_live(call) && i < children; i++) {
+        AtkObject *child = atk_object_ref_accessible_child(object, i);
+        if (!child)
+            continue;
+        gboolean found = scroll_find_document(call, child, depth + 1, rect);
+        g_object_unref(child);
+        if (found)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void scroll_stop(void) {
+    if (smooth_scroll.tick && smooth_scroll.toplevel)
+        gtk_widget_remove_tick_callback(smooth_scroll.toplevel, smooth_scroll.tick);
+    smooth_scroll.tick = 0;
+    if (smooth_scroll.toplevel)
+        g_object_remove_weak_pointer(G_OBJECT(smooth_scroll.toplevel), (gpointer *)&smooth_scroll.toplevel);
+    smooth_scroll.toplevel = NULL;
+    g_clear_object(&smooth_scroll.window);
+    g_clear_object(&smooth_scroll.device);
+    scroll_axis_clear(&smooth_scroll.horizontal);
+    scroll_axis_clear(&smooth_scroll.vertical);
+}
+
+static void scroll_emit(gint units_x, gint units_y) {
+    if (!units_x && !units_y)
+        return;
+    GdkEvent *event = gdk_event_new(GDK_SCROLL);
+    event->scroll.window = g_object_ref(smooth_scroll.window);
+    event->scroll.send_event = TRUE;
+    event->scroll.time = smooth_scroll.time + (guint32)((g_get_monotonic_time() - smooth_scroll.time_at) / 1000);
+    event->scroll.x = smooth_scroll.x;
+    event->scroll.y = smooth_scroll.y;
+    event->scroll.x_root = smooth_scroll.x_root;
+    event->scroll.y_root = smooth_scroll.y_root;
+    event->scroll.state = smooth_scroll.state;
+    event->scroll.direction = GDK_SCROLL_SMOOTH;
+    /* LibreOffice truncates delta * 120 to a whole number; the quarter unit
+     * keeps 40/120 from landing on 39.999 and losing a unit on every notch. */
+    event->scroll.delta_x = units_x ? (units_x + (units_x < 0 ? -0.25 : 0.25)) / SCROLL_UNITS_PER_NOTCH : 0;
+    event->scroll.delta_y = units_y ? (units_y + (units_y < 0 ? -0.25 : 0.25)) / SCROLL_UNITS_PER_NOTCH : 0;
+    gdk_event_set_device(event, smooth_scroll.device);
+    gtk_main_do_event(event);
+    gdk_event_free(event);
+}
+
+static gboolean scroll_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+    (void)widget;
+    (void)data;
+    if (!smooth_scroll.window || gdk_window_is_destroyed(smooth_scroll.window)) {
+        smooth_scroll.tick = 0; /* the callback is removed by returning */
+        scroll_stop();
+        return G_SOURCE_REMOVE;
+    }
+    gint64 now = gdk_frame_clock_get_frame_time(clock);
+    gint x = scroll_axis_step(&smooth_scroll.horizontal, now, scroll_duration_us);
+    gint y = scroll_axis_step(&smooth_scroll.vertical, now, scroll_duration_us);
+    scroll_emit(x, y);
+    if (!smooth_scroll.window || (!scroll_axis_busy(&smooth_scroll.horizontal) && !scroll_axis_busy(&smooth_scroll.vertical))) {
+        smooth_scroll.tick = 0; /* the callback is removed by returning */
+        scroll_stop();
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+/* Is the point (window coordinates of the toplevel) over the document canvas? */
+static gboolean scroll_over_document(GtkWidget *toplevel, gdouble x, gdouble y) {
+    Header *header = g_object_get_data(G_OBJECT(toplevel), "norvi-header");
+    if (!header)
+        return FALSE;
+    gint64 now = g_get_monotonic_time();
+    if (smooth_scroll.toplevel != toplevel || now - smooth_scroll.document_at > 300000 ||
+            smooth_scroll.document.width <= 0) {
+        g_auto(HeaderCall) call = header_call(header);
+        ChromeRect rect = {0};
+        AtkObject *accessible = header_call_live(&call) ? gtk_widget_get_accessible(call.window) : NULL;
+        g_autoptr(GObject) owner = accessible ? G_OBJECT(g_object_ref(accessible)) : NULL;
+        gboolean found = owner && scroll_find_document(&call, ATK_OBJECT(owner), 0, &rect);
+        smooth_scroll.document = found ? rect : (ChromeRect){0};
+        smooth_scroll.document_at = now;
+    }
+    ChromeRect box = smooth_scroll.document;
+    return box.width > 0 && x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
+}
+
+/* On Wayland every wheel click arrives twice with one timestamp: a discrete
+ * GDK_SCROLL_UP/DOWN/LEFT/RIGHT for the toplevel, then a GDK_SCROLL_SMOOTH twin
+ * (delta of 1.0 per click) for the frame's event box. LibreOffice acts on the
+ * twin. A touchpad sends only smooth events. So the discrete half is only noted,
+ * and the twin that follows it is the click that gets replayed. */
+static gint scroll_units(gdouble delta) {
+    gdouble units = delta * SCROLL_UNITS_PER_NOTCH;
+    return (gint)(units + (units < 0 ? -0.5 : 0.5));
+}
+
+static guint32 scroll_click_time;
+static gint64 scroll_click_at;
+
+static gboolean scroll_take(GdkEvent *event) {
+    GdkEventScroll *scroll = &event->scroll;
+    if (scroll->send_event)
+        return FALSE;
+    if (scroll->direction != GDK_SCROLL_SMOOTH) {
+        scroll_click_time = scroll->time;
+        scroll_click_at = g_get_monotonic_time();
+        return FALSE;
+    }
+    if (!scroll_click_at || scroll->time != scroll_click_time ||
+            g_get_monotonic_time() - scroll_click_at > 50000 || (scroll->state & SCROLL_MODS) ||
+            !scroll->window || gdk_window_is_destroyed(scroll->window))
+        return FALSE;
+    scroll_click_at = 0;
+    gint units_x = scroll_units(scroll->delta_x);
+    gint units_y = scroll_units(scroll->delta_y);
+    if (!units_x && !units_y)
+        return FALSE;
+    gboolean animations = TRUE;
+    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &animations, NULL);
+    GtkWidget *widget = gtk_get_event_widget(event);
+    GtkWidget *toplevel = widget ? gtk_widget_get_toplevel(widget) : NULL;
+    /* LibreOffice's frame surface only: a GTK list, entry or scrolled window inside
+     * a dialog or panel is another widget, and a dialog has no header. */
+    if (!animations || !widget || !GTK_IS_EVENT_BOX(widget) || !toplevel || !GTK_IS_WINDOW(toplevel) ||
+            !g_object_get_data(G_OBJECT(toplevel), "norvi-header"))
+        return FALSE;
+    gdouble x = scroll->x, y = scroll->y;
+    GdkWindow *top = gtk_widget_get_window(toplevel), *surface = scroll->window;
+    while (surface && surface != top) {
+        gdk_window_coords_to_parent(surface, x, y, &x, &y);
+        surface = gdk_window_get_parent(surface);
+    }
+    if (surface != top || !scroll_over_document(toplevel, x, y)) {
+        g_debug("wheel click passed: %.0f,%.0f is not over a located document", x, y);
+        return FALSE;
+    }
+    if (smooth_scroll.toplevel && (smooth_scroll.toplevel != toplevel || smooth_scroll.window != scroll->window))
+        scroll_stop();
+    if (!smooth_scroll.toplevel) {
+        scroll_stop(); /* drops anything left by a window that has gone */
+        smooth_scroll.toplevel = toplevel;
+        g_object_add_weak_pointer(G_OBJECT(toplevel), (gpointer *)&smooth_scroll.toplevel);
+        g_clear_object(&smooth_scroll.window);
+        smooth_scroll.window = g_object_ref(scroll->window);
+        smooth_scroll.tick = gtk_widget_add_tick_callback(toplevel, scroll_tick, NULL, NULL);
+    }
+    g_clear_object(&smooth_scroll.device);
+    smooth_scroll.device = gdk_event_get_device(event) ? g_object_ref(gdk_event_get_device(event)) : NULL;
+    if (!smooth_scroll.device) {
+        scroll_stop();
+        return FALSE;
+    }
+    smooth_scroll.x = scroll->x;
+    smooth_scroll.y = scroll->y;
+    smooth_scroll.x_root = scroll->x_root;
+    smooth_scroll.y_root = scroll->y_root;
+    smooth_scroll.state = scroll->state;
+    smooth_scroll.time = scroll->time;
+    smooth_scroll.time_at = g_get_monotonic_time();
+    if (units_x)
+        scroll_axis_add(&smooth_scroll.horizontal, smooth_scroll.time_at, units_x);
+    if (units_y)
+        scroll_axis_add(&smooth_scroll.vertical, smooth_scroll.time_at, units_y);
+    g_debug("wheel click smoothed (%d,%d units)", units_x, units_y);
+    return TRUE;
+}
+
+static gboolean smooth_scroll_enabled;
+
+static void scroll_event_handler(GdkEvent *event, gpointer data);
+
+/* GTK installs its own event handler after modules initialise, so ours goes in
+ * when the first Office window is set up. It passes every event it does not
+ * take straight to gtk_main_do_event. */
+static void scroll_install(void) {
+    static gboolean installed;
+    if (installed || !smooth_scroll_enabled)
+        return;
+    installed = TRUE;
+    gdk_event_handler_set(scroll_event_handler, NULL, NULL);
+}
+
+static void scroll_event_handler(GdkEvent *event, gpointer data) {
+    (void)data;
+    if (event->type == GDK_SCROLL && scroll_take(event))
+        return;
+    gtk_main_do_event(event);
+}
+
 G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv) {
     (void)argc;
     (void)argv;
@@ -1239,6 +1487,13 @@ G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv) {
     g_type_class_ref(GTK_TYPE_MENU_ITEM);
     g_signal_add_emission_hook(g_signal_lookup("event", GTK_TYPE_WIDGET), 0, chrome_input, NULL, NULL);
     g_signal_add_emission_hook(g_signal_lookup("activate", GTK_TYPE_MENU_ITEM), 0, menu_activation, NULL, NULL);
+    const char *scroll_ms = g_getenv("NORVI_OFFICE_SCROLL_MS");
+    if (scroll_ms) {
+        gint64 ms = g_ascii_strtoll(scroll_ms, NULL, 10);
+        if (ms >= 60 && ms <= 2000)
+            scroll_duration_us = ms * 1000;
+    }
+    smooth_scroll_enabled = g_strcmp0(g_getenv("NORVI_OFFICE_SMOOTH_SCROLL"), "0") != 0;
     g_type_class_ref(GTK_TYPE_CONTAINER);
     g_signal_add_emission_hook(g_signal_lookup("add", GTK_TYPE_CONTAINER), 0, child_added, NULL, NULL);
 }

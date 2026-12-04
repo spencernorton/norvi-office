@@ -7,6 +7,9 @@ mkdir -p "$output"
 cc -std=c11 -Wall -Wextra -Werror -O2 "$root/test_glass.c" -o "$output/test-glass" \
     $(pkg-config --cflags --libs cairo) -lm
 "$output/test-glass"
+cc -std=c11 -Wall -Wextra -Werror -O2 "$root/test_scroll.c" -o "$output/test-scroll" \
+    $(pkg-config --cflags --libs glib-2.0)
+"$output/test-scroll"
 cc -std=c11 -Wall -Wextra -Werror -O2 -fPIC -shared \
     "$root/header.c" -o "$output/libnorvi-office-header.so" \
     $(pkg-config --cflags --libs gtk+-3.0 gmodule-2.0)

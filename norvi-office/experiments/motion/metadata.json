@@ -1,0 +1,7 @@
+{
+  "uuid": "norvi-office-motion@norvi.local",
+  "name": "Norvi Office motion",
+  "description": "Fades and settles LibreOffice menus, dropdowns, combo lists and tooltips. Adds motion only; never changes geometry, input or content.",
+  "shell-version": ["50"],
+  "version": 1
+}

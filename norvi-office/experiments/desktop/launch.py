@@ -59,6 +59,15 @@ def command(app, files, profile=None, pipe=None):
     return args
 
 
+# Extensions folded into the managed presentation package, each under its own folder.
+EXTRAS = (("agent-bridge", "NorviAgentBridge.oxt"), ("design-pack", "NorviDesign.oxt"))
+
+
+def extras():
+    return tuple((folder, SHARE / "extensions" / name) for folder, name in EXTRAS
+                 if (SHARE / "extensions" / name).is_file())
+
+
 def presentation_revision(accent=accents.DEFAULT):
     """Hash inputs, ignoring ZIP timestamps and ordering from package builds.
 
@@ -75,7 +84,7 @@ def presentation_revision(accent=accents.DEFAULT):
     add("calc_ribbon.py", (HEADER / "calc_ribbon.py").read_bytes())
     add("accent", json.dumps(accents.colours(accent), sort_keys=True).encode())
     for name, path in (("preset", SHARE / "extensions/NorviGlass.oxt"),
-                       ("official-icons", calc_ribbon.SYSTEM_ICONS)):
+                       ("official-icons", calc_ribbon.SYSTEM_ICONS), *extras()):
         with ZipFile(path) as archive:
             for entry in sorted(archive.namelist()):
                 add(name + "/" + entry, archive.read(entry))
@@ -207,7 +216,7 @@ def refresh_presentation(root, profile, env, record):
     with tempfile.TemporaryDirectory(prefix=".presentation-refresh-", dir=root) as temporary:
         staging = Path(temporary)
         candidate = staging / "NorviDesktop.oxt"
-        preview_package(SHARE / "extensions/NorviGlass.oxt", candidate, accent=accent)
+        preview_package(SHARE / "extensions/NorviGlass.oxt", candidate, accent=accent, extras=extras())
         current = owned_package(candidate)
         marker = staging / "profile-ready.json"
         if profile_live(root, profile):
@@ -266,7 +275,7 @@ def initialize(root, env):
         raise ValueError("An unfinished Norvi presentation package exists; preserved it for recovery")
     accent = env.get("NORVI_OFFICE_ACCENT") or accents.DEFAULT
     revision = presentation_revision(accent)
-    preview_package(SHARE / "extensions/NorviGlass.oxt", package, accent=accent)
+    preview_package(SHARE / "extensions/NorviGlass.oxt", package, accent=accent, extras=extras())
     subprocess.run(["unopkg", "add", "-env:UserInstallation=" + profile.as_uri(), str(package)], env=env, check=True)
     prepare(profile, native=True, environment=env)
     quiet_shortcuts(profile)

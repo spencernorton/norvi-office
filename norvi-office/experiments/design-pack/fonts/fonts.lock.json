@@ -1,0 +1,101 @@
+{
+  "comment": "The bundled fonts are committed under files/ so the package build needs no downloads. fetch_fonts.py refreshes them from these pinned URLs and verifies every checksum; tests check the committed files against it. All four families are SIL Open Font License 1.1, shipped unmodified with their license text.",
+  "google_fonts_commit": "d8ad87cccae80306c30d5da05a89bc869f284239",
+  "families": [
+    {
+      "family": "Source Serif 4",
+      "license": "OFL-1.1",
+      "license_file": "licenses/SourceSerif4-OFL.txt",
+      "upstream": "https://github.com/adobe-fonts/source-serif",
+      "why": "Editorial text serif with an optical-size axis; New York / Aptos Serif stand-in and the serif of the Paper deck and Letter template.",
+      "files": [
+        {
+          "name": "SourceSerif4[opsz,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/d8ad87cccae80306c30d5da05a89bc869f284239/ofl/sourceserif4/SourceSerif4%5Bopsz,wght%5D.ttf",
+          "sha256": "97b2d4da6e3cb494b5a1e66ae176914d852ccabef49e0c02c0df25f3e39aca0b"
+        },
+        {
+          "name": "SourceSerif4-Italic[opsz,wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/d8ad87cccae80306c30d5da05a89bc869f284239/ofl/sourceserif4/SourceSerif4-Italic%5Bopsz,wght%5D.ttf",
+          "sha256": "15fbc7e4679489a501998c3669272637a6646388ef7e4bd77eebb5bf967a1f42"
+        }
+      ]
+    },
+    {
+      "family": "Gelasio",
+      "license": "OFL-1.1",
+      "license_file": "licenses/Gelasio-OFL.txt",
+      "upstream": "https://github.com/SorkinType/Gelasio",
+      "why": "Metric-compatible with Georgia, so .docx files that ask for Georgia keep their line and page breaks. Not in the Ubuntu archive.",
+      "files": [
+        {
+          "name": "Gelasio[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/d8ad87cccae80306c30d5da05a89bc869f284239/ofl/gelasio/Gelasio%5Bwght%5D.ttf",
+          "sha256": "4daecea457258c9ebeb8bc99ed3fd24353618bfad3ea4b93fa0b5d0468fc04e4"
+        },
+        {
+          "name": "Gelasio-Italic[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/d8ad87cccae80306c30d5da05a89bc869f284239/ofl/gelasio/Gelasio-Italic%5Bwght%5D.ttf",
+          "sha256": "52559e845a4d33514e5f93bb9ae7dbeae1894a53f2c565a15f18af40cd337c09"
+        }
+      ]
+    },
+    {
+      "family": "Plus Jakarta Sans",
+      "license": "OFL-1.1",
+      "license_file": "licenses/PlusJakartaSans-OFL.txt",
+      "upstream": "https://github.com/tokotype/PlusJakartaSans",
+      "why": "Geometric-humanist display sans with real weight range: the Studio deck, covers and big numbers; Avenir / Century Gothic stand-in. Not in the Ubuntu archive.",
+      "files": [
+        {
+          "name": "PlusJakartaSans[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/d8ad87cccae80306c30d5da05a89bc869f284239/ofl/plusjakartasans/PlusJakartaSans%5Bwght%5D.ttf",
+          "sha256": "89b3fb38aa0d275d7a731d0d817a4f1622b316b4d7fbdedcf02ee9099ff68bc8"
+        },
+        {
+          "name": "PlusJakartaSans-Italic[wght].ttf",
+          "url": "https://raw.githubusercontent.com/google/fonts/d8ad87cccae80306c30d5da05a89bc869f284239/ofl/plusjakartasans/PlusJakartaSans-Italic%5Bwght%5D.ttf",
+          "sha256": "9529eb888668b6a3c6dd75b6341a2fc5263fb6c9e788822e6117c29dd9e8b115"
+        }
+      ]
+    },
+    {
+      "family": "Selawik",
+      "license": "OFL-1.1",
+      "license_file": "licenses/Selawik-OFL.txt",
+      "upstream": "https://github.com/microsoft/Selawik",
+      "why": "Metric-compatible fallback for Segoe UI (the authors state this). Not in the Ubuntu archive. Regular, Light, Semilight, Semibold and Bold only; no italics.",
+      "archive": {
+        "url": "https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip",
+        "sha256": "3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423"
+      },
+      "files": [
+        {
+          "name": "selawk.ttf",
+          "sha256": "e9d98518d8ac2817782a9a382430463a2e0793ea68350b695bb727d9a830ee1c",
+          "from_archive": true
+        },
+        {
+          "name": "selawkb.ttf",
+          "sha256": "f0db5e174a90e0956ad7d2844bdca1d5e6da92ec65b2c04e57ba9b180668c904",
+          "from_archive": true
+        },
+        {
+          "name": "selawkl.ttf",
+          "sha256": "8e19d073091a1e869b5b0d48b925e605c0a4c6ece7df7b22a364fb065314c4c5",
+          "from_archive": true
+        },
+        {
+          "name": "selawksb.ttf",
+          "sha256": "0a9e9d0549a10f24bef9b3a29e06fe6e0b5c21e7a784c503b048a307841a7783",
+          "from_archive": true
+        },
+        {
+          "name": "selawksl.ttf",
+          "sha256": "8620960344f12093482cded984a1aafa5a57d24cbf7e9299da125ccf0e9d4102",
+          "from_archive": true
+        }
+      ]
+    }
+  ]
+}

@@ -42,6 +42,10 @@ class ReleaseTests(unittest.TestCase):
             environment = {**os.environ, 'HOME': str(home), 'XDG_DATA_HOME': str(home / 'share')}
             with patch.dict(os.environ, environment), patch.object(integration, 'SOURCE', runtime):
                 integration.install()
+                for entry in (home / 'share/applications').glob('libreoffice-*.desktop'):
+                    # A startup sequence nothing activates keeps the busy cursor for 15 s.
+                    self.assertEqual(entry.read_text().count('StartupNotify=false\n'), 1, entry.name)
+                    self.assertNotIn('StartupNotify=true', entry.read_text())
                 launcher = home / '.local/bin/norvi-office'
                 self.assertEqual(subprocess.check_output([str(launcher)], env=environment, text=True).strip(), 'version one')
                 self.assertFalse((home / 'share/norvi-office/startup/launch.py').exists())

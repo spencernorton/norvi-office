@@ -1,5 +1,210 @@
 # Journal
 
+## 2026-12-04 — 1.5.0: the bridge, motion and design pack ship; access hardened after review
+- The package now carries `NorviAgentBridge.oxt`, `NorviDesign.oxt`, the MCP
+  server (`/usr/bin/norvi-office-mcp`), the motion extension, 11 open font files
+  with their licences, and `conf.avail/30-norvi-office-fonts.conf`. Nothing goes
+  in `/etc`: the desktop integration links the fontconfig file per user and
+  enables the motion extension. The launcher merges the bridge and the design
+  pack into the profile's managed package under their own folders
+  (`calc_ribbon.preview_package(extras=...)`), so they refresh and roll back
+  with it, and `presentation_revision` hashes them.
+- A cross-model security review found that anything able to dispatch a URL
+  reached the access commands. Verified with a mutation test: in LibreOffice
+  26.2 a document hyperlink (`.uno:OpenHyperlinkOnCursor`, as Ctrl+click) and
+  `.uno:Open` both reach a registered ProtocolHandler. So a link could have
+  allowed all documents or switched scripts on. Now only the bar's buttons,
+  which carry a per-session key, raise access in one click; any other raise asks
+  Yes/No, defaulting to No (headless Office answers No). Same review, also fixed:
+  - `office_open` returned an already-open document as agent-owned, escaping Deny
+    and Off.
+  - Allow all beat a later Read only or Stop for one document.
+  - `office_status` showed the selected text of documents the agent could not read.
+  - A batch that waited for consent replayed its earlier edits.
+  - Atomic batches could span documents or saves.
+  - The render folder fell back to a shared `/tmp` folder without ownership checks.
+  - The main-thread call held its lock while running, and the MCP client resent
+    requests whose reply was lost.
+  Each fix has a check in `qualify.py` or `tests/test_agent_bridge.py`. The
+  resend test fails on the old client: the edit was sent twice.
+- A second review pass of the fixes found six more, all fixed with checks:
+  - A keyless `mode?value=ask` left Off without asking, restoring earlier grants.
+  - `.uno:ExecuteMacroField` ran a document's macro field.
+  - Raw `props` could set a script `HyperLinkURL`.
+  - Cold-start `office_open` dropped `template`/`read_only` and used whichever
+    `norvi-office` came first on PATH (`/usr/bin`'s starts the stock profile).
+  - A lost reply could start Office again.
+  - The consent waiter was created after the bar.
+  Now `office_command` runs only commands the module's own catalogue lists,
+  minus a reviewed refuse list.
+- A third pass found that `.uno:ExpandGlossary` (AutoText) can run macros, and
+  that HTML or Markdown content could still carry a script link. It also found
+  the consent loop gave up after three answers. Now every editing call is
+  refused if any argument contains a macro, script or command URL, wherever it
+  sits (`util.carries_script_url`; the patterns need the URL's shape, so prose
+  passes). A request keeps collecting consent for up to 15 minutes.
+- A fourth pass found that the batch-level scan refused harmless command ops.
+  Batch ops are now scanned one by one. It also pointed at encoded links:
+  HTML entities, Markdown backslash escapes and percent-encoding decode during
+  import. The URL check now reads each string decoded, and HTML or Markdown
+  content may not carry script blocks or event attributes (`on…=`, LibreOffice's
+  `sdon…=`, `sdlibrary`/`sdmodule`).
+- A fifth pass found two kinds of issue:
+  - The HTML check keyed on an explicit `format`, so Writer's own guess skipped
+    it. Now it uses `writer.guess_format`, the format the import will use.
+  - False positives from squeezing out every space, and from matching
+    `on…=` in plain text. Now only tabs and line breaks are dropped, and event
+    attributes are found by parsing real start tags, with Markdown code skipped.
+- Qualification: reading a new embedded Impress chart from the harness's own
+  UNO connection could race its load. The check now waits up to 5 s for it.
+- Known limit, documented: `office_python`'s time limit stops Python code, not
+  a call that blocks inside Office.
+- Native CI locally: the GUI sandbox exports `NO_AT_BRIDGE=1`, which blinds the
+  smoke test's AT-SPI readiness probe (1.4.4 fails the same way there). Run it
+  with `env -u NO_AT_BRIDGE`, and run `qualify_lifecycle.py` outside the sandbox,
+  where `fakeroot` works.
+- Lab: `lab.stop()` closes documents through the API before terminating.
+  A modified embedded chart still counts as a change, so `terminate()` waited
+  forever on the Save dialog.
+
+## 2026-12-04 — Agent bridge: agents work in open documents (experimental, not shipped)
+- `norvi-office/experiments/agent-bridge/`: `NorviAgentBridge.oxt` starts with
+  Office (`Jobs.xcu` OnStartApp) and serves a private Unix socket
+  (`$XDG_RUNTIME_DIR/norvi-office/agent.sock`, 0600, peer UID checked). Every call
+  runs on Office's main thread through `AsyncCallback`, so tools are in-process
+  and fast (a 60-call Writer session takes about a second). `mcp/norvi_office_mcp.py`
+  is a standard-library MCP server any agent can launch (Claude Code, Codex,
+  Gemini CLI, opencode...); it lists tools from the shared `schemas.py` while
+  Office is closed and has a CLI for shell-only agents. 26 tools; compact profile 8.
+- Consent: Ask by default. The first request for a document shows an infobar
+  naming the agent ("Helios (Claude Code)" when Helios runs it, from
+  `HELIOS_CHILD_GROUP`) with Allow, Read only, Allow all documents, Deny; the
+  request waits for the answer. A green bar with Stop stays while access is on.
+  Each tool call is one undo step "Agent: ..."; `office_batch` makes one step for
+  many; `suggest` records tracked changes commented "Suggested by <agent>";
+  `office_python` is refused unless the user allows scripts.
+- LibreOffice 26.2.7 findings, each with a guard and a test:
+  - Colour scales, data bars and icon sets: `XConditionalFormat.createEntry`
+    leaves them empty (`ScColorScaleFormat::EnsureSize` and friends are TODO
+    stubs) and setting entries indexes past the end, crashing Office. The bridge
+    refuses these three types.
+  - Chart2 objects keep a Python float as a double. A CharHeight or CharWeight
+    stored that way (declared float) makes the xlsx and pptx export fail with
+    IOException 0xc10; delta debugging reduced it to one CharWeight on a title's
+    formatted string. Fixed by sending numbers as the property's declared type
+    (`util.set_typed`, `chart_styles._typed`); `qualify.py` exports a styled chart.
+  - `findAll` ranges cannot anchor a comment ("no SwTextAttr inserted?"); find
+    targets use findFirst/findNext. A UNO exception escaping a generator
+    context manager hides its message (contextlib sets `__traceback__`, which UNO
+    exceptions refuse), so `editing()` re-raises a plain error.
+  - Inserting chart data before setting the chart type leaves Writer and Impress
+    charts with no series; the type goes first, and type changes keep the data.
+  - An infobar's secondary text is drawn as a dark box under GTK dark themes, so
+    the bars use one line.
+- Evidence: `qualify.py` (about 200 MCP calls in disposable headless profiles,
+  checked through a separate UNO connection) passes; `tests/test_agent_bridge.py`
+  covers the contract and server without Office; `scripts/lab_agent.py` captures
+  the bars and live edits in the real Norvi UI. Live agents: Claude Code did a
+  budget task (totals, currency, freeze, chart) in 8 turns, 16 s, one undo step;
+  Codex copy-edited a brief as 14 tracked changes with headings and bullets.
+  opencode is supported by config but was not installed here.
+
+## 2026-12-04 — Office launches no longer leave a 15 s busy cursor
+- Reported: the busy cursor spins for seconds after an Office window opens.
+  Measured in a private `gnome-shell --unsafe-mode` sandbox through ShellApp
+  launches: with Office already running (the normal case) the launcher hands the
+  request to the running soffice in well under the prompt's 0.15 s delay, so
+  nothing ever activates the startup sequence's token and mutter keeps the busy
+  cursor for its 15 s timeout (15.0 to 15.9 s in 4 of 4 same-module launches,
+  1 of 4 other-module launches). Cold starts were fine (0.4 s).
+- Fix: `StartupNotify=false` in every entry the integrations write and in the
+  packaged launcher; the loading prompt already gives feedback. After: no pending
+  sequence in any run, window times and focus unchanged. `integrate.py --refresh`
+  updates an existing integration in place (only unedited managed entries, with
+  the manifest kept current so uninstall still restores the originals).
+
+## 2026-12-04 — Motion: popups, control states, wheel scrolling and the startup prompt
+- Brief: the suite feels sharp, with no transitions. Nothing here changes the
+  engine. All numbers come from the private visual lab (`scripts/lab_motion.py`,
+  `LAB_MOTION=1 LAB_ANIMATIONS=true`); `scripts/visual_lab.sh` now takes those
+  two switches and `GNOME_SHELL_SLOWDOWN_FACTOR`.
+- Popups. Mutter maps every LibreOffice xdg_popup as type 9 (DROPDOWN_MENU) with
+  no class of its own and the document window as parent. GNOME Shell 50.1's
+  `windowManager.js` animates only NORMAL, DIALOG and MODAL_DIALOG maps, so the
+  traced Number list, Font list, Borders palette and header menu all showed
+  opacity 255 on their first frame. `experiments/motion/` is a separate small
+  extension (policy in `motionPolicy.js`, tested by `tests/test_motion_policy.js`):
+  fade plus a 5 px settle on `map`, 120 ms ease-out cubic (tooltips 100 ms, 3 px),
+  and an 80 ms fade of a snapshot taken at `unmanaging` on close. It goes through
+  Clutter easing, so the desktop's enable-animations setting and the slow-down
+  factor apply. A separate extension, not the glass one: that one is disabled
+  by default for its shader and would couple motion to an experiment. Lab trace
+  at 60 Hz: 0, 89, 157, 204, 231, 247, 253, 255; the closing copy goes 255, 163,
+  88, 35, 7 over about 80 ms. The popup is mapped and takes input while it fades.
+- Dialogs already fade in on a real desktop (Shell treats a transient window as a
+  dialog: 0, 75, 140, 191, 225, 248, 255 in about 115 ms), so nothing was added.
+- Control states. `office.css` now ends with a transition block: 120 ms
+  background, border, colour, shadow and opacity, 60 ms for a press, and a tab
+  underline that grows from its centre. GTK drops transitions when animations
+  are off. Honest scope: the Yaru theme already transitions plain buttons. Lab
+  hover on Cancel in Format Cells, same scene on the unmodified tree: 51,49,60
+  to 55,53,65, 58,56,69, 60,57,71, 61,58,72 over about 200 ms, and back in about
+  150 ms; with this block 57,54,67, 60,57,71, 61,58,72 in about 120 ms and back
+  in about 100 ms. So for buttons the change is quicker and uniform, not new.
+  The gain is on controls the theme leaves snapping or that office.css restyles
+  with a background image or shadow (tab underline, spin and entry focus line,
+  menu rows, header buttons, scrollbar thumbs); those were not measured one by
+  one. The ribbon and sidebar are VCL-drawn and cannot take this.
+- Wheel scrolling (`header.c`, `smooth_scroll.h`, `test_scroll.c`). On Wayland a
+  click arrives as a discrete GDK_SCROLL for the toplevel and then a
+  GDK_SCROLL_SMOOTH twin of delta 1.0 with the same timestamp for LibreOffice's
+  event box; LibreOffice acts only on the twin. The module notes the discrete
+  half, takes the twin, and replays it as smooth events of whole 1/120 units that
+  sum to the click over 180 ms, retargetable, with opposite clicks cancelling
+  what is still owed. Only plain clicks over the located document of a
+  header-managed window; Ctrl/Shift/Alt, touchpads, ribbon, sidebar and dialogs
+  pass through, as does everything when animations are off or the document
+  cannot be located. The handler goes in with the first header window because
+  GTK installs its own after modules initialise (installing it in
+  `gtk_module_init` had no effect). `NORVI_OFFICE_SMOOTH_SCROLL=0` disables it;
+  `NORVI_OFFICE_SCROLL_MS` (60 to 2000) stretches it for sampling.
+- What LibreOffice does with fractional deltas (clicks stretched to 1.5 s):
+  Writer pixel-smooth in 8 px steps (48 px a click, same total as unsmoothed);
+  Impress pixel-smooth (30 px a click); Calc moves whole 24 px rows, three per
+  click, so it eases but is quantised. A touchpad already scrolls smoothly.
+  Worth shipping: a real rolling feel in Writer and Impress, never worse in Calc.
+- Startup prompt (`startup/launch.py`): fades in over 120 ms and out over 160 ms as
+  the Office window maps; the lab series shows it half-faded while the window
+  opens. Both follow gtk-enable-animations.
+- Not built: a ribbon or sidebar cross-fade via a snapshot overlay in the header.
+  Feasible, but the snapshot must be dropped exactly when LibreOffice finishes an
+  asynchronous repaint, and the glass work already met the cached-VCL-image
+  mismatch. Needs an engine patch: ribbon and sidebar hover/press fades, ribbon
+  collapse, pixel scrolling in Calc, scrollbar thumb easing.
+- Evidence and checks. Zero GTK criticals in `office.log` for the scroll runs.
+  `scripts/check.sh`, `tests/test_motion_policy.js` and `native-header/build.sh`
+  (now also compiling and running `test_scroll.c`) pass. `native_ci.sh` refuses an
+  uncommitted tree; it was run on a scratch commit of the same files.
+- Lab flake, present before this work: with LibreOffice 26.2.7 in the lab about
+  one launch in three hits glibc heap corruption ("corrupted double-linked list",
+  "realloc(): invalid pointer") or a spinning soffice. The unmodified tree
+  reproduced it two times in four with animations on; this tree once in four with
+  them off. Rerun a lab scene before blaming a change.
+
+## 2026-12-04 — Document design pack (experimental, not shipped)
+- `norvi-office/experiments/design-pack/` builds `NorviDesign.oxt`: modern default
+  fonts, a validated 12-colour chart palette, `chart_styles.apply_chart_style`
+  (clean, soft, bold, mono, dark), table styles shared by Writer and Calc,
+  Calc cell styles, six colour themes with matching palettes, seven templates
+  and default templates for File > New. See its README for what was verified
+  on 26.2.7 and what failed.
+- Findings: extensions cannot register fonts or themes (a startup job copies
+  them into the profile); the font replacement table reads only the first name
+  and needs `Always`, so a generated fontconfig file is the better path;
+  autoformats written through Calc's API are what Writer lists.
+- Fonts are fetched by pinned checksum, never committed. Not wired into the
+  package; `tests/test_design_pack.py` covers it.
+
 ## 2026-11-25 — Sharp application icons: theme sizes instead of one large file
 - Reported: the application icons look blurry on the dock. The art is sharp
   (edges about 1 px wide at 512 px). The cause was scaling: each launcher's

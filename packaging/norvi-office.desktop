@@ -7,7 +7,7 @@ Comment=Documents, spreadsheets and presentations
 Icon=norvi-office
 Exec=/usr/bin/norvi-office --desktop --app startcenter %U
 Terminal=false
-StartupNotify=true
+StartupNotify=false
 Categories=Office;
 Actions=Writer;Calc;Impress;Draw;Base;Math;
 
