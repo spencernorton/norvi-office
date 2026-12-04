@@ -66,6 +66,9 @@
   quote-aware. An eighth pass caught the scanner restarting at every tag start:
   quadratic time (9 s for 24 KB on Office's main thread) and quoted text read
   twice. It is now one forward pass (300 KB in 3 ms), with a time-bounded test.
+  A ninth pass showed LibreOffice's HTML importer rewinds an unterminated tag
+  and parses what it held, so an event hidden in an unclosed quote got through.
+  Content that ends inside a tag or a quoted value is now refused (fail closed).
 - Qualification: reading a new embedded Impress chart from the harness's own
   UNO connection could race its load. The check now waits up to 5 s for it.
 - Known limit, documented: `office_python`'s time limit stops Python code, not

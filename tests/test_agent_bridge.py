@@ -268,11 +268,16 @@ class AccessTests(unittest.TestCase):
                        '<p title="If x < y then continue onboarding tomorrow">Welcome</p>'):
             self.assertFalse(self.util.carries_html_code(sample), sample)
         self.assertTrue(self.util.carries_html_code("<p title=x <a onclick=y>"))
+        # LibreOffice's importer rewinds an unterminated tag and parses what it held, so content that ends inside
+        # a tag or a quoted value is refused rather than followed.
+        for sample in ('<p title="<a href=https://example.org sdonclick=Standard.Module1.Main>Go</a>',
+                       '<p title="<a sdonclick=S.M.Main>Go</a>"'):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
 
     def test_html_checks_take_linear_time(self):
         # The checks run on Office's main thread; repeated tag starts once made them quadratic (9 s for 24 KB).
         import time
-        for text in ('<p title="' + "<a " * 100000 + '">Welcome</p>', "<a " * 100000):
+        for text in ('<p title="' + "<a " * 100000 + '">Welcome</p>', "<a " * 100000, '<a title="' * 50000):
             started = time.monotonic()
             self.util.carries_html_code(text)
             self.assertLess(time.monotonic() - started, 1.0)

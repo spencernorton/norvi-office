@@ -52,17 +52,20 @@ TAG_START = re.compile(r"<\s*([a-z][a-z0-9-]*)(?=[\s/>]|$)", re.I)
 SPACE = " \t\r\n\f"
 
 
-def tag_attribute_names(text):
-    """The attribute names of every tag, closed or not, read as a lenient HTML parser would: quoted values are
-    skipped, so words inside them never count as attributes. Covers markup Python's parser does not treat as a
-    tag, such as an unterminated "<a href=x onclick=y" at the end. One forward pass: each character is read once,
-    and the next tag is looked for only after the end of this one, never inside text already consumed."""
+def tag_attributes(text):
+    """(attribute names of every tag, whether every tag closed), read as a lenient HTML parser would: quoted
+    values are skipped, so words inside them never count as attributes. One forward pass: each character is read
+    once, and the next tag is looked for only after the end of this one.
+
+    A tag or quoted value still open at the end is reported, not guessed at: LibreOffice's importer rewinds an
+    unterminated tag and parses what it held, so the caller refuses such content rather than follow it."""
     size = len(text)
+    names = []
     position = 0
     while position < size:
         start = TAG_START.search(text, position)
         if start is None:
-            return
+            break
         i = start.end()
         while i < size and text[i] != ">":
             if text[i] in SPACE or text[i] in "/=":
@@ -70,12 +73,14 @@ def tag_attribute_names(text):
                 continue
             if text[i] in "\"'":
                 end = text.find(text[i], i + 1)
-                i = size if end < 0 else end + 1
+                if end < 0:
+                    return names, False
+                i = end + 1
                 continue
             j = i
             while j < size and text[j] not in SPACE and text[j] not in "/>=\"'":
                 j += 1
-            yield text[i:j]
+            names.append(text[i:j])
             i = j
             while i < size and text[i] in SPACE:
                 i += 1
@@ -85,11 +90,16 @@ def tag_attribute_names(text):
                     i += 1
                 if i < size and text[i] in "\"'":
                     end = text.find(text[i], i + 1)
-                    i = size if end < 0 else end + 1
+                    if end < 0:
+                        return names, False
+                    i = end + 1
                 else:
                     while i < size and text[i] not in SPACE and text[i] != ">":
                         i += 1
+        if i >= size:
+            return names, False
         position = i + 1
+    return names, True
 
 
 def carries_html_code(text):
@@ -101,7 +111,8 @@ def carries_html_code(text):
 
     if not isinstance(text, str):
         return False
-    if re.search(r"(?i)<\s*script\b", text) or any(EVENT_ATTRIBUTE.match(name) for name in tag_attribute_names(text)):
+    names, closed = tag_attributes(text)
+    if not closed or re.search(r"(?i)<\s*script\b", text) or any(EVENT_ATTRIBUTE.match(name) for name in names):
         return True
 
     class Tags(HTMLParser):
