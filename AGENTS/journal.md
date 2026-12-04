@@ -1,5 +1,10 @@
 # Journal
 
+## 2026-12-04 — The live style check stops its Office when it fails
+- A failed run of `scripts/qualify_ribbon_commands.py` killed only the `soffice`
+  wrapper, so a hung headless `soffice.bin` kept running. The check now stops
+  the whole process group (it starts Office in a new session).
+
 ## 2026-12-04 — 1.6.0: Writer style buttons and a grouped Extensions tab
 - Asked for after 1.5.0: the Extensions tab was three text labels, and Writer's
   style preview was a fixed box that scrolled at any width. Mock-ups were
