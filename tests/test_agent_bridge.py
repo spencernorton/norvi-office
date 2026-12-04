@@ -1,0 +1,482 @@
+"""The agent bridge's contract and MCP server, without a running Office.
+
+The live behaviour (every tool against real Writer, Calc, Impress and Draw documents, and the
+consent bar) is qualified by norvi-office/experiments/agent-bridge/qualify.py.
+"""
+import ast
+import importlib.util
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+BRIDGE = ROOT / "norvi-office/experiments/agent-bridge"
+PACKAGE = BRIDGE / "extension/pythonpath/norvi_agent"
+SERVER = BRIDGE / "mcp/norvi_office_mcp.py"
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+schemas = load("agent_schemas", PACKAGE / "schemas.py")
+
+
+class Server:
+    def __init__(self, *arguments, env=None):
+        environment = dict(os.environ, NORVI_OFFICE_AGENT_SOCKET="/nonexistent/norvi-office/agent.sock")
+        environment.pop("HELIOS_CHILD_GROUP", None)
+        environment.update(env or {})
+        self.process = subprocess.Popen([sys.executable, str(SERVER), *arguments], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True, env=environment)
+        self.counter = 0
+
+    def request(self, method, params=None):
+        self.counter += 1
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.counter, "method": method,
+                                             "params": params or {}}) + "\n")
+        self.process.stdin.flush()
+        return json.loads(self.process.stdout.readline())
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(10)
+        self.process.stdout.close()
+
+
+class ContractTests(unittest.TestCase):
+    def test_every_listed_tool_has_a_handler(self):
+        tree = ast.parse((PACKAGE / "tools.py").read_text())
+        handlers = None
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "HANDLERS":
+                handlers = {key.value for key in node.value.keys}
+        self.assertIsNotNone(handlers)
+        direct = {"office_help", "office_status", "office_open"}
+        self.assertEqual(handlers | direct, set(schemas.TOOL_NAMES))
+
+    def test_schemas_are_strict_and_described(self):
+        for spec in schemas.TOOLS:
+            schema = spec["inputSchema"]
+            self.assertFalse(schema["additionalProperties"], spec["name"])
+            self.assertTrue(set(schema["required"]) <= set(schema["properties"]), spec["name"])
+            self.assertLess(len(spec["description"]), 600, spec["name"])
+        self.assertTrue(set(schemas.COMPACT) <= set(schemas.TOOL_NAMES))
+        self.assertEqual(len(schemas.TOOLS), 26)
+
+    def test_reads_never_need_edit_access(self):
+        for name in ("office_status", "doc_read", "doc_outline", "doc_find", "doc_render", "doc_inspect"):
+            self.assertFalse(schemas.needs_edit(name, {}), name)
+        self.assertFalse(schemas.needs_edit("chart", {"action": "list"}))
+        self.assertFalse(schemas.needs_edit("office_command", {"search": "sort"}))
+        self.assertTrue(schemas.needs_edit("office_command", {"command": ".uno:Bold"}))
+        self.assertTrue(schemas.needs_edit("calc_write", {"values": [[1]]}))
+        self.assertTrue(schemas.needs_edit("office_undo", {"action": "undo"}))
+        self.assertFalse(schemas.needs_edit("office_undo", {"action": "history"}))
+
+    def test_unsafe_conditional_formats_are_not_offered(self):
+        # LibreOffice 26.2 crashes when these are filled through the API; the bridge refuses them.
+        text = json.dumps(schemas.BY_NAME["calc_format"])
+        self.assertNotIn("color_scale", text)
+        self.assertIn("cannot be created safely", (PACKAGE / "calc.py").read_text())
+
+    def test_extension_package_registers_its_components(self):
+        build = load("agent_build", BRIDGE / "build.py")
+        with tempfile.TemporaryDirectory() as directory:
+            package = build.build(Path(directory))
+            with ZipFile(package) as archive:
+                names = set(archive.namelist())
+                manifest = ET.fromstring(archive.read("META-INF/manifest.xml"))
+            self.assertTrue((Path(directory) / "agent/schemas.py").exists())
+        entries = {e.get("{http://openoffice.org/2001/manifest}full-path"):
+                   e.get("{http://openoffice.org/2001/manifest}media-type") for e in manifest}
+        self.assertEqual(entries["agent_bridge.py"], "application/vnd.sun.star.uno-component;type=Python")
+        self.assertIn("AgentBridge.xcs", entries)
+        for name in entries:
+            self.assertIn(name, names)
+        self.assertIn("pythonpath/norvi_agent/server.py", names)
+
+
+class ServerTests(unittest.TestCase):
+    def test_initialize_lists_tools_and_instructions(self):
+        server = Server()
+        try:
+            reply = server.request("initialize", {"protocolVersion": "2025-06-18",
+                                                  "clientInfo": {"name": "claude-code"}})["result"]
+            self.assertEqual(reply["protocolVersion"], "2025-06-18")
+            self.assertIn("office_status", reply["instructions"])
+            tools = server.request("tools/list")["result"]["tools"]
+            self.assertEqual([t["name"] for t in tools], schemas.TOOL_NAMES)
+            self.assertTrue(all("annotations" in t and "title" in t for t in tools))
+        finally:
+            server.close()
+
+    def test_older_clients_get_plain_tool_definitions(self):
+        server = Server()
+        try:
+            server.request("initialize", {"protocolVersion": "2024-11-05"})
+            tools = server.request("tools/list")["result"]["tools"]
+            self.assertTrue(all(set(t) == {"name", "description", "inputSchema"} for t in tools))
+        finally:
+            server.close()
+
+    def test_compact_profile_keeps_everything_reachable_through_batch(self):
+        server = Server("--profile", "compact")
+        try:
+            server.request("initialize", {"protocolVersion": "2025-06-18"})
+            names = [t["name"] for t in server.request("tools/list")["result"]["tools"]]
+            self.assertEqual(names, schemas.COMPACT)
+        finally:
+            server.close()
+
+    def test_closed_office_is_reported_and_help_still_works(self):
+        server = Server()
+        try:
+            server.request("initialize", {"protocolVersion": "2025-06-18"})
+            reply = server.request("tools/call", {"name": "doc_read", "arguments": {}})["result"]
+            self.assertTrue(reply["isError"])
+            self.assertIn("Office is not running", reply["content"][0]["text"])
+            reply = server.request("tools/call", {"name": "office_help", "arguments": {"topic": "targets"}})["result"]
+            self.assertFalse(reply.get("isError"))
+            self.assertIn("p:12", reply["content"][0]["text"])
+            unknown = server.request("tools/call", {"name": "format_disk", "arguments": {}})
+            self.assertEqual(unknown["error"]["code"], -32602)
+        finally:
+            server.close()
+
+    def test_notifications_get_no_reply(self):
+        server = Server()
+        try:
+            server.process.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+            reply = server.request("ping")
+            self.assertEqual(reply["id"], 1)
+        finally:
+            server.close()
+
+
+class RuntimeFolderTests(unittest.TestCase):
+    def test_render_and_temp_folders_keep_the_bridge_folder_private(self):
+        # The bridge refuses to start in a norvi-office folder others can read, so helpers that run
+        # first must not create it with the default umask.
+        try:
+            sys.path.insert(0, str(PACKAGE.parent))
+            import norvi_agent.tools as tools
+        except Exception as error:  # python3-uno is missing
+            self.skipTest(f"UNO bindings unavailable: {error}")
+        finally:
+            sys.path.remove(str(PACKAGE.parent))
+        with tempfile.TemporaryDirectory() as directory:
+            saved = os.environ.get("XDG_RUNTIME_DIR")
+            os.environ["XDG_RUNTIME_DIR"] = directory
+            try:
+                folder = tools.runtime_dir("renders")
+                for path in (Path(directory) / "norvi-office", folder):
+                    self.assertEqual(path.stat().st_mode & 0o077, 0, path)
+            finally:
+                if saved is None:
+                    del os.environ["XDG_RUNTIME_DIR"]
+                else:
+                    os.environ["XDG_RUNTIME_DIR"] = saved
+
+
+def bridge_package():
+    """The in-Office package, importable where python3-uno is installed."""
+    sys.path.insert(0, str(PACKAGE.parent))
+    try:
+        import norvi_agent.docs as docs
+        import norvi_agent.util as util
+        return docs, util
+    finally:
+        sys.path.remove(str(PACKAGE.parent))
+
+
+class AccessTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.docs, self.util = bridge_package()
+        except Exception as error:  # python3-uno is missing
+            self.skipTest(f"UNO bindings unavailable: {error}")
+
+    def test_a_choice_for_one_document_wins_over_allow_all(self):
+        access = self.docs.Access("ask")
+        access.decide("d1", "read")
+        access.decide("d2", "all")
+        self.assertEqual((access.level("d1"), access.level("d2"), access.level("d3")), ("read", "edit", "edit"))
+        access.decide("d3", "revoke")
+        self.assertIsNone(access.level("d3"), "Stop asks again even when all documents are allowed")
+        access.decide("d4", "deny")
+        self.assertEqual(access.level("d4"), "denied")
+        access.mode = "off"
+        self.assertEqual(access.level("d2"), "off")
+
+    def test_allow_mode_does_not_override_stop_or_read_only(self):
+        access = self.docs.Access("allow")
+        access.decide("d1", "revoke")
+        access.decide("d2", "read")
+        self.assertEqual((access.level("d1"), access.level("d2"), access.level("d3")), (None, "read", "edit"))
+
+    def test_script_and_command_urls_are_recognised(self):
+        for url in ("macro:///Tools.Misc.Run", "vnd.sun.star.script:a.b?language=Basic", "dev.norvi.agent:scripts",
+                    " .uno:Open", "slot:5500", "service:org.x"):
+            self.assertTrue(self.util.script_url(url), url)
+        for value in ("https://example.org", "Heading 1", "file:///tmp/a.odt", 3):
+            self.assertFalse(self.util.script_url(value), value)
+        self.assertTrue(self.util.script_url({"Args": ["x", {"URL": "macro:x"}]}))
+
+    def test_script_urls_are_found_inside_text_but_prose_passes(self):
+        for sample in ('<a href="vnd.sun.star.script:Standard.Module1.Main?language=Basic">Go</a>',
+                       "[go](macro:///Tools.Misc.Run)", '=HYPERLINK("dev.norvi.agent:scripts")', "Use .uno:Bold",
+                       "slot:5500", "service:com.sun.star.comp.Foo"):
+            self.assertTrue(self.util.carries_script_url(sample), sample)
+        for sample in ("Macro: record it first", "Customer service: call us", "time slot: 5 pm", "see file.uno:x",
+                       "https://example.org/a?b=c", "The deadline is 09:30"):
+            self.assertFalse(self.util.carries_script_url(sample), sample)
+        self.assertTrue(self.util.carries_script_url({"ops": [{"args": {"content": "<a href='macro:x.y'>"}}]}))
+
+    def test_encoded_links_and_html_event_code_are_found(self):
+        for sample in ('<a href="&#118;nd.sun.star.script:a.b?language=Basic">x</a>', r"[x](vnd\.sun\.star\.script:a.b)",
+                       '<a href="vnd.sun.star.scr&#x69;pt:a">x</a>', "vnd.sun.star.scr\tipt:a.b",
+                       "%76nd.sun.star.script:a", "[x](dev.norvi.agent&#58;scripts)", "javascript:alert(1)"):
+            self.assertTrue(self.util.carries_script_url(sample), sample)
+        for sample in ("AT&amp;T", "50% off", "onboarding=done", "Slot: 5 pm", "Service: call us. We are available."):
+            self.assertFalse(self.util.carries_script_url(sample), sample)
+        for sample in ('<a href="https://x" onclick="run()">x</a>', "<script>alert(1)</script>",
+                       '<a sdonclick="Standard.Module1.Main">x</a>', '<body sdlibrary="Standard">'):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
+        for sample in ("<p>Hello</p>", '<a href="https://example.org">site</a>', '<td sdval="3" sdnum="1033">3</td>',
+                       "<p>Set onboarding=done after orientation.</p>", '&lt;a onclick="x"&gt;'):
+            self.assertFalse(self.util.carries_html_code(sample), sample)
+        self.assertFalse(self.util.carries_html_code("Set onboarding=done after orientation."))
+        # Markdown is read whole: an example that shows such a tag is refused, never parsed apart. Backticks
+        # inside attribute values once hid an event attribute from a code-span filter.
+        for sample in ("<a href=h onclick=x", "< script>x</script>", '<a/onclick="x">y</a>', "<svg/onload=x>"):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
+        for sample in ("<p>Use 3 < 4 and 5 > 2.</p>", '<p data-onboarding="1">x</p>',
+                       '<p title="Set onboarding=done after orientation.">Welcome</p>',
+                       "<p>When x < y, set onboarding=done.</p>",
+                       '<p title="If x < y then continue onboarding tomorrow">Welcome</p>',
+                       "# Comparison\n\nUse x < y"):
+            self.assertFalse(self.util.carries_html_code(sample), sample)
+        self.assertTrue(self.util.carries_html_code("<p title=x <a onclick=y>"))
+        # LibreOffice's importer rewinds an unterminated tag and parses what it held, so content that ends inside
+        # a tag or a quoted value is refused rather than followed.
+        for sample in ('<p title="<a href=https://example.org sdonclick=Standard.Module1.Main>Go</a>',
+                       '<p title="<a sdonclick=S.M.Main>Go</a>"'):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
+
+    def test_html_checks_take_linear_time(self):
+        # The checks run on Office's main thread; repeated tag starts once made them quadratic (9 s for 24 KB).
+        import time
+        for text in ('<p title="' + "<a " * 100000 + '">Welcome</p>', "<a " * 100000, '<a title="' * 50000):
+            started = time.monotonic()
+            self.util.carries_html_code(text)
+            self.assertLess(time.monotonic() - started, 1.0)
+        for sample in ('Text <a onclick="x">y</a>', 'Use `<a onclick="x">` in HTML.', "    <script>alert(1)</script>",
+                       '<p title="`"><a href="https://example.org" sdonclick="Standard.Module1.Main">Go</a>'
+                       '<span title="`"></span></p>'):
+            self.assertTrue(self.util.carries_html_code(sample), sample)
+
+    def test_a_shared_or_linked_runtime_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shared = Path(directory) / "shared"
+            shared.mkdir(mode=0o755)
+            shared.chmod(0o755)
+            with self.assertRaises(self.util.ToolError):
+                self.util.private_dir(shared)
+            target = Path(directory) / "elsewhere"
+            target.mkdir(mode=0o700)
+            link = Path(directory) / "link"
+            link.symlink_to(target)
+            with self.assertRaises(self.util.ToolError):
+                self.util.private_dir(link)
+            self.assertEqual(self.util.private_dir(Path(directory) / "fresh").stat().st_mode & 0o777, 0o700)
+
+
+class ResendTests(unittest.TestCase):
+    """The MCP server never sends a request twice once Office may have run it."""
+
+    def setUp(self):
+        self.module = load("agent_mcp_resend", SERVER)
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "agent.sock"
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(str(self.path))
+        self.listener.listen(4)
+        self.listener.settimeout(5)
+        self.addCleanup(self.listener.close)
+        saved = os.environ.get("NORVI_OFFICE_AGENT_SOCKET")
+        os.environ["NORVI_OFFICE_AGENT_SOCKET"] = str(self.path)
+        self.addCleanup(lambda: os.environ.pop("NORVI_OFFICE_AGENT_SOCKET") if saved is None
+                        else os.environ.__setitem__("NORVI_OFFICE_AGENT_SOCKET", saved))
+        self.received = []
+
+    def read(self, connection):
+        with connection.makefile("rb") as stream:
+            self.received.append(json.loads(stream.readline())["tool"])
+
+    def test_a_lost_reply_is_reported_not_resent(self):
+        def office():
+            connection, _ = self.listener.accept()
+            self.read(connection)
+            connection.close()  # Office ran it, then the reply was lost.
+            try:
+                again, _ = self.listener.accept()
+                self.read(again)
+                again.close()
+            except (socket.timeout, OSError, ValueError):
+                pass
+
+        self.listener.settimeout(1)
+        worker = threading.Thread(target=office)
+        worker.start()
+        client = self.module.Office("test")
+        with self.assertRaises(self.module.OfficeUnavailable) as caught:
+            client.call("writer_edit", {"action": "insert"}, timeout=5)
+        worker.join(10)
+        self.assertEqual(self.received, ["writer_edit"])
+        self.assertIn("may or may not have run", str(caught.exception))
+
+    def test_a_connection_from_before_an_office_restart_is_replaced(self):
+        closed = threading.Event()
+
+        def office():
+            connection, _ = self.listener.accept()
+            stream = connection.makefile("rb")
+            self.received.append(json.loads(stream.readline())["tool"])
+            connection.sendall(b'{"id": 1, "ok": true, "result": {"text": "one"}}\n')
+            stream.close()
+            connection.close()  # Office quits; the client still holds this connection.
+            closed.set()
+            again, _ = self.listener.accept()
+            self.read(again)
+            again.sendall(b'{"id": 2, "ok": true, "result": {"text": "two"}}\n')
+            again.close()
+
+        worker = threading.Thread(target=office)
+        worker.start()
+        client = self.module.Office("test")
+        self.assertEqual(client.call("office_status", {}, timeout=5)["result"]["text"], "one")
+        closed.wait(5)
+        self.assertEqual(client.call("office_status", {}, timeout=5)["result"]["text"], "two")
+        worker.join(10)
+        self.assertEqual(self.received, ["office_status", "office_status"])
+
+
+FAKE_OFFICE = """
+import json, os, socket, sys
+log = os.environ["FAKE_OFFICE_LOG"]
+with open(log, "a") as out:
+    out.write(json.dumps({"launched": sys.argv[1:]}) + "\\n")
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(os.environ["NORVI_OFFICE_AGENT_SOCKET"])
+server.listen(4)
+server.settimeout(10)
+while True:
+    try:
+        connection, _ = server.accept()
+    except socket.timeout:
+        break
+    with connection, connection.makefile("rb") as stream:
+        for line in stream:
+            request = json.loads(line)
+            with open(log, "a") as out:
+                out.write(json.dumps({"tool": request["tool"], "args": request["args"]}) + "\\n")
+            connection.sendall(json.dumps({"id": request["id"], "ok": True, "result": {"text": "opened"}}).encode()
+                               + b"\\n")
+            if request["tool"] == "office_open":
+                raise SystemExit
+"""
+
+
+class ColdStartTests(unittest.TestCase):
+    """office_open with Office closed starts it empty, then sends the agent's own request."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        folder = Path(self.directory.name)
+        self.socket = folder / "agent.sock"
+        self.log = folder / "office.log"
+        fake = folder / "fake_office.py"
+        fake.write_text(FAKE_OFFICE)
+        self.env = {"NORVI_OFFICE_AGENT_SOCKET": str(self.socket), "FAKE_OFFICE_LOG": str(self.log),
+                    "NORVI_OFFICE_LAUNCH": f"{sys.executable} {fake} {{app}}"}
+
+    def entries(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def test_the_request_keeps_its_options_after_starting_office(self):
+        server = Server(env=self.env)
+        try:
+            server.request("initialize", {"protocolVersion": "2025-06-18"})
+            reply = server.request("tools/call", {"name": "office_open", "arguments": {
+                "path": "/srv/report.odt", "read_only": True}})["result"]
+        finally:
+            server.close()
+        self.assertFalse(reply.get("isError"), reply)
+        entries = self.entries()
+        self.assertEqual(entries[0], {"launched": ["startcenter"]}, "Office starts with no document")
+        self.assertIn({"tool": "office_open", "args": {"path": "/srv/report.odt", "read_only": True}}, entries)
+
+    def test_a_lost_reply_never_starts_office_again(self):
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(self.socket))
+        listener.listen(2)
+        listener.settimeout(5)
+        self.addCleanup(listener.close)
+        received = []
+
+        def office():
+            connection, _ = listener.accept()
+            with connection, connection.makefile("rb") as stream:
+                received.append(json.loads(stream.readline())["tool"])  # ran it; the reply is lost
+
+        worker = threading.Thread(target=office)
+        worker.start()
+        server = Server(env=self.env)
+        try:
+            server.request("initialize", {"protocolVersion": "2025-06-18"})
+            reply = server.request("tools/call", {"name": "office_open", "arguments": {"new": "writer"}})["result"]
+        finally:
+            server.close()
+        worker.join(10)
+        self.assertTrue(reply["isError"])
+        self.assertIn("may or may not have run", reply["content"][0]["text"])
+        self.assertEqual(received, ["office_open"])
+        self.assertEqual(self.entries(), [], "Office was not launched again")
+
+
+class NameTests(unittest.TestCase):
+    def test_the_access_bar_names_the_agent_and_helios(self):
+        module = load("agent_mcp", SERVER)
+        os.environ.pop("HELIOS_CHILD_GROUP", None)
+        self.assertEqual(module.display_name("claude-code"), "Claude Code")
+        self.assertEqual(module.display_name("codex-mcp-client"), "Codex")
+        self.assertEqual(module.display_name(None), "An agent")
+        os.environ["HELIOS_CHILD_GROUP"] = "1"
+        try:
+            self.assertEqual(module.display_name("claude-code"), "Helios (Claude Code)")
+        finally:
+            del os.environ["HELIOS_CHILD_GROUP"]
+
+    def test_config_snippets_point_at_this_server(self):
+        module = load("agent_mcp_config", SERVER)
+        self.assertIn(str(SERVER.resolve()), module.snippet("claude"))
+        self.assertIn('"type": "local"', module.snippet("opencode"))
+        self.assertIn("[mcp_servers.norvi-office]", module.snippet("codex"))
+
+
+if __name__ == "__main__":
+    unittest.main()

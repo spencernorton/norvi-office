@@ -20,6 +20,13 @@ const API = `<node><interface name="dev.norvi.OfficeTest">
     <arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Backdrop"><arg type="b" direction="in"/></method>
   <method name="Capture"><arg type="s" direction="in"/></method>
+  <method name="Wheel"><arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="s" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Touchpad"><arg type="i" direction="in"/><arg type="i" direction="in"/>
+    <arg type="d" direction="in"/><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="Move"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+  <method name="TraceStart"/>
+  <method name="TraceStop"><arg type="s" direction="out"/></method>
 </interface></node>`;
 Gio._promisify(Shell.Screenshot.prototype, 'screenshot');
 
@@ -43,10 +50,42 @@ export default class Driver extends Extension {
             const w = actor.meta_window;
             const f = w.get_frame_rect();
             const b = w.get_buffer_rect();
-            return {app: w.get_wm_class(), title: w.get_title(), type: w.get_window_type(),
+            return {app: w.get_wm_class(), opacity: actor.opacity, title: w.get_title(), type: w.get_window_type(),
                 parent: w.get_transient_for()?.get_wm_class() ?? null,
                 frame: [f.x, f.y, f.width, f.height], buffer: [b.x, b.y, b.width, b.height]};
         }));
+    }
+
+    // Per-frame record of every non-main window's opacity and offset, for
+    // measuring compositor-side motion without depending on screenshot speed.
+    TraceStart() {
+        this.trace = [];
+        const origin = GLib.get_monotonic_time();
+        this.traceId = global.stage.connect('after-paint', () => {
+            const row = [];
+            for (const actor of global.get_window_actors()) {
+                const type = actor.meta_window.get_window_type();
+                // Popups, and dialogs (a window of the normal type that is transient for another).
+                if (type !== 0 || actor.meta_window.get_transient_for())
+                    row.push([type, actor.opacity, Math.round(actor.translation_y * 10) / 10,
+                        actor.meta_window.get_wm_class() ?? '', actor.mapped ? 1 : 0, actor.visible ? 1 : 0,
+                        Math.round(actor.scale_x * 100) / 100]);
+            }
+            // Anything else in the window group: the motion extension's fading copy of a closed popup.
+            for (const child of global.window_group.get_children()) {
+                if (!child.meta_window)
+                    row.push([99, child.opacity, 0, 'copy', child.mapped ? 1 : 0, child.visible ? 1 : 0, 1]);
+            }
+            this.trace.push([Math.round((GLib.get_monotonic_time() - origin) / 1000), row]);
+        });
+        global.stage.queue_redraw();
+    }
+
+    TraceStop() {
+        if (this.traceId)
+            global.stage.disconnect(this.traceId);
+        this.traceId = 0;
+        return JSON.stringify(this.trace ?? []);
     }
 
     Screen() {
@@ -103,6 +142,38 @@ export default class Driver extends Extension {
             this.pointer.notify_button(time + 1, 1, Clutter.ButtonState.RELEASED);
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // Wheel clicks as a real mouse sends them: discrete notches at a point, a
+    // fixed interval apart. Direction is up, down, left or right.
+    Wheel(x, y, direction, count, interval) {
+        const directions = {up: Clutter.ScrollDirection.UP, down: Clutter.ScrollDirection.DOWN,
+            left: Clutter.ScrollDirection.LEFT, right: Clutter.ScrollDirection.RIGHT};
+        if (!directions[direction] && directions[direction] !== 0)
+            throw new Error('Invalid wheel direction');
+        this.pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+        let sent = 0;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, interval, () => {
+            this.pointer.notify_discrete_scroll(GLib.get_monotonic_time(), directions[direction],
+                Clutter.ScrollSource.WHEEL, Clutter.ScrollFinishFlags?.NONE ?? 0);
+            return ++sent < count ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // Two-finger touchpad motion: continuous deltas in pixels, no discrete clicks.
+    Touchpad(x, y, dy, count, interval) {
+        this.pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+        let sent = 0;
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, interval, () => {
+            sent++;
+            this.pointer.notify_scroll_continuous(GLib.get_monotonic_time(), 0, dy,
+                Clutter.ScrollSource.FINGER, sent === count ? Clutter.ScrollFinishFlags.VERTICAL : Clutter.ScrollFinishFlags.NONE);
+            return sent < count ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
+        });
+    }
+
+    Move(x, y) {
+        this.pointer.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
     }
 
     Escape() {

@@ -72,6 +72,36 @@ def animate(indicator):
     indicator.add_tick_callback(tick)
 
 
+FADE_IN_MS = 120
+FADE_OUT_MS = 160
+
+
+def fade(window, start, end, milliseconds, done=None):
+    """Ease the prompt's opacity. With desktop animations off it jumps to the end."""
+    if not window.get_settings().get_property("gtk-enable-animations") or not window.get_realized():
+        window.set_opacity(end)
+        if done:
+            done()
+        return
+    origin = None
+    window.set_opacity(start)
+
+    def tick(_widget, clock):
+        nonlocal origin
+        now = clock.get_frame_time()
+        origin = now if origin is None else origin
+        progress = min(1.0, (now - origin) / (milliseconds * 1000))
+        eased = 1 - (1 - progress) ** 3
+        window.set_opacity(start + (end - start) * eased)
+        if progress >= 1.0:
+            if done:
+                done()
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+    window.add_tick_callback(tick)
+
+
 def make_window():
     window = Gtk.Window(title="office", decorated=False, resizable=False)
     window.set_type_hint(Gdk.WindowTypeHint.SPLASHSCREEN)
@@ -159,17 +189,28 @@ def launch(command, allow_startcenter=False):
                               str(int(allow_startcenter))])
     started = monotonic()
     result = 0
+    leaving = False
 
     def update():
-        nonlocal result
+        nonlocal result, leaving
+        if leaving:
+            return GLib.SOURCE_CONTINUE
         status = child.poll()
         elapsed = monotonic() - started
         if status is not None or probe.poll() == 0 or elapsed >= GIVE_UP_AFTER:
             result = 0 if status is None else status
+            # The Office window is already mapping: let the prompt dissolve
+            # into it instead of vanishing. A prompt never shown just ends.
+            if popup.get_visible() and popup.get_opacity() > 0:
+                leaving = True
+                fade(popup, popup.get_opacity(), 0.0, FADE_OUT_MS, Gtk.main_quit)
+                return GLib.SOURCE_CONTINUE
             Gtk.main_quit()
             return GLib.SOURCE_REMOVE
         if elapsed >= SHOW_AFTER and not popup.get_visible():
+            popup.set_opacity(0.0)
             popup.show_all()
+            fade(popup, 0.0, 1.0, FADE_IN_MS)
         return GLib.SOURCE_CONTINUE
 
     def dismiss(*_):

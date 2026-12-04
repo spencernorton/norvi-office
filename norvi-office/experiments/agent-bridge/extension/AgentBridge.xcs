@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-schema xmlns:oor="http://openoffice.org/2001/registry"
+                      xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                      oor:name="AgentBridge" oor:package="dev.norvi.office" xml:lang="en-US">
+  <component>
+    <group oor:name="Settings">
+      <prop oor:name="Mode" oor:type="xs:string"><value>ask</value></prop>
+      <prop oor:name="AllowScripts" oor:type="xs:boolean"><value>false</value></prop>
+    </group>
+  </component>
+</oor:component-schema>

@@ -46,6 +46,35 @@ new integration refuses to overwrite it. Saved documents are unaffected.
 
 ## Components and compatibility
 
+### Agents in your documents
+
+`norvi-office-mcp` is an MCP server (standard input and output) that lets AI
+agents work on documents open in Office through the agent bridge inside the
+Norvi profile. Register it with the agents you use:
+
+```sh
+norvi-office-mcp install claude --apply     # Claude Code, and Helios's Claude sessions
+norvi-office-mcp install codex --apply
+norvi-office-mcp config opencode            # prints the entry for other clients
+```
+
+The first request for a document shows a bar at the top of its window naming
+the agent, with Allow, Read only, Allow all documents and Deny. Agent Access in
+Tools > Add-ons (or the ribbon's Extensions tab) switches between asking,
+allowing every document and off, and allows agent scripts. Each agent step is
+one undo step. See `norvi-office/experiments/agent-bridge/README.md` for the
+tools, the safety model and the qualification.
+
+### Documents, fonts and motion
+
+The Norvi profile also carries the design pack: default fonts, chart palette
+and styles, table and cell styles, colour themes and the Norvi templates
+(File > New starts from them). The package installs four open fonts and a
+fontconfig file that substitutes open equivalents for Office and Apple font
+names when the original is not installed. The direct desktop integration
+enables a small Shell extension that fades Office's menus and popups; it loads
+at the next login.
+
 ### Direct desktop opt-in
 
 The explicit desktop integration launches the actual applications on the

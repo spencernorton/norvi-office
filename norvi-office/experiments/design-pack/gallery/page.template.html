@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#14131a">
+<title>Norvi Office design pack: before and after</title>
+<style>
+@font-face{font-family:"Jakarta";src:url("assets/fonts/PlusJakartaSans.ttf") format("truetype");font-weight:200 800;font-display:swap}
+:root{
+  --bg:#14131a; --panel:#1c1b24; --line:#2b2a36; --ink:#efedf8; --muted:#a19eb4;
+  --accent:#9887ef; --accent-ink:#17142a; --paper:#ffffff;
+  --ui:"Jakarta","Inter","Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:1.5rem}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 1rem/1.6 var(--ui);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent);text-underline-offset:.2em}
+a:hover{color:#c4baff}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+.skip{position:absolute;left:1rem;top:-4rem;background:var(--accent);color:var(--accent-ink);padding:.5rem .9rem;border-radius:6px;z-index:10}
+.skip:focus{top:1rem}
+code{font:500 .9em/1 ui-monospace,"JetBrains Mono",Menlo,monospace;background:var(--panel);padding:.15em .4em;border-radius:4px}
+
+.shell{display:grid;grid-template-columns:minmax(0,1fr);max-width:1320px;margin:0 auto;padding:0 clamp(1rem,4vw,3rem)}
+@media (min-width:1100px){.shell{grid-template-columns:11rem minmax(0,1fr);column-gap:3.5rem}}
+nav.toc{display:none}
+@media (min-width:1100px){
+  nav.toc{display:flex;flex-direction:column;gap:.15rem;position:sticky;top:2rem;align-self:start;padding-top:9.5rem;font-size:.9rem}
+  nav.toc a{color:var(--muted);text-decoration:none;padding:.3rem .6rem;border-left:2px solid var(--line)}
+  nav.toc a:hover{color:var(--ink);border-color:var(--accent)}
+}
+header.top{grid-column:1/-1;padding:clamp(2.5rem,7vw,5.5rem) 0 2rem;max-width:62rem}
+header.top h1{margin:0;font-weight:300;font-size:clamp(2.4rem,6.4vw,5rem);line-height:1.02;letter-spacing:-.035em}
+header.top h1 b{font-weight:700}
+header.top p{margin:1.4rem 0 0;max-width:42rem;color:var(--muted);font-size:1.075rem}
+main{min-width:0}
+section{padding:3.5rem 0 1rem;border-top:1px solid var(--line)}
+section:first-of-type{border-top:0}
+h2{margin:0;font-weight:600;font-size:clamp(1.6rem,3vw,2.25rem);letter-spacing:-.02em;line-height:1.15}
+h3{margin:2rem 0 .8rem;font-weight:600;font-size:1.1rem}
+.lede{max-width:44rem;color:var(--muted);margin:.8rem 0 1.6rem}
+.two{display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))}
+
+/* compare */
+.cmp{margin:0 0 1.5rem}
+.stage{position:relative;width:100%;max-width:calc(min(82vh,1100px)*var(--r,1.5));background:var(--paper);border-radius:10px;overflow:hidden;box-shadow:0 0 0 1px var(--line);--pos:var(--sp,50%);margin-inline:auto}
+.stage img{display:block;width:100%;height:100%;object-fit:contain;position:absolute;inset:0;background:var(--paper)}
+.stage .clip{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--pos)) 0 0)}
+.stage::after{content:"";position:absolute;top:0;bottom:0;left:var(--pos);width:2px;margin-left:-1px;background:var(--accent);pointer-events:none;box-shadow:0 0 0 1px rgb(20 19 26/.35)}
+.cmp[data-mode="before"] .stage::after,.cmp[data-mode="after"] .stage::after,
+.cmp[data-mode="before"] .slide,.cmp[data-mode="after"] .slide{display:none}
+.cmp[data-mode="before"] .stage{--pos:100%}
+.cmp[data-mode="after"] .stage{--pos:0%}
+.slide{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+.stage:has(.slide:focus-visible){outline:2px solid var(--accent);outline-offset:3px}
+.tag{position:absolute;top:.7rem;padding:.2rem .6rem;border-radius:999px;background:rgb(20 19 26/.82);color:var(--ink);font-size:.78rem;font-weight:600;pointer-events:none}
+.tb{left:.7rem}.ta{right:.7rem;background:var(--accent);color:var(--accent-ink)}
+.cmp[data-mode="before"] .ta,.cmp[data-mode="after"] .tb{display:none}
+.bar{display:flex;flex-wrap:wrap;gap:.6rem 1.2rem;align-items:center;margin-top:.8rem}
+.seg{display:inline-flex;background:var(--panel);border-radius:9px;padding:3px;box-shadow:0 0 0 1px var(--line)}
+.seg button{font:600 .85rem/1 var(--ui);color:var(--muted);background:none;border:0;border-radius:7px;padding:.55rem .85rem;min-height:2.25rem;cursor:pointer}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.zoom{margin-left:auto;font:600 .85rem/1 var(--ui);color:var(--ink);background:none;border:1px solid var(--line);border-radius:9px;padding:.55rem .9rem;min-height:2.25rem;cursor:pointer}
+.zoom:hover{border-color:var(--accent)}
+
+/* contact sheets */
+.sheet .grid{list-style:none;margin:1rem 0 0;padding:0;display:grid;gap:.8rem;grid-template-columns:repeat(var(--cols),minmax(0,1fr))}
+@media (max-width:720px){.sheet .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.sheet[data-mode="after"] .gb,.sheet[data-mode="before"] .ga{display:none}
+.cell{display:block;width:100%;padding:0;border:0;background:var(--paper);border-radius:8px;overflow:hidden;cursor:zoom-in;box-shadow:0 0 0 1px var(--line)}
+.cell:hover{box-shadow:0 0 0 2px var(--accent)}
+.cell img{display:block;width:100%;height:auto}
+.decks{margin:1.4rem 0 0}.deck h3{margin-top:1.4rem}
+
+.files{padding-left:1.1rem;color:var(--muted)}.files li{margin:.3rem 0}
+.notes{display:grid;gap:1rem 2.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));margin-top:1.4rem;color:var(--muted)}
+.notes dt{color:var(--ink);font-weight:600}.notes dd{margin:.2rem 0 1rem}
+footer{padding:3rem 0 4rem;color:var(--muted);font-size:.9rem}
+
+dialog{border:0;padding:0;background:var(--bg);color:var(--ink);width:min(96vw,1500px);max-height:96vh;border-radius:12px;overflow:auto;box-shadow:0 0 0 1px var(--line),0 24px 80px rgb(0 0 0/.6)}
+dialog::backdrop{background:rgb(8 7 12/.82)}
+dialog .inner{padding:1rem}
+dialog .close{position:sticky;top:0;float:right;z-index:2;font:600 .85rem/1 var(--ui);background:var(--accent);color:var(--accent-ink);border:0;border-radius:9px;padding:.65rem 1rem;cursor:pointer}
+dialog .stage{max-width:calc(90vh*var(--r,1.5))}
+dialog .single{display:block;width:100%;height:auto;background:var(--paper);border-radius:8px}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the renders</a>
+<div class="shell">
+<header class="top">
+  <h1>Documents that look designed, from the same LibreOffice</h1>
+  <p>Every image here is real LibreOffice 26.2 output: exported to PDF by the office itself, then rasterised. Before is a clean profile with stock defaults. After is a clean profile with the Norvi design pack installed. The text, numbers and structure are identical; only the pack differs. Drag across any image, or switch between the two.</p>
+</header>
+<nav class="toc" aria-label="Sections">{{NAV}}</nav>
+<main id="main">
+{{SECTIONS}}
+<section id="files">
+<h2>Open them yourself</h2>
+<p class="lede">The same documents, saved from the pack's templates. Open them in LibreOffice; the fonts need to be installed for them to look like these renders.</p>
+{{FILES}}
+<dl class="notes">
+<div><dt>What the extension does by itself</dt><dd>Registers the template folder and the six colour palettes, sets modern default fonts and the chart palette, replaces unknown Office and Mac font names, makes the pack's templates the ones File &gt; New opens, and on first start copies the colour themes and bundled fonts into the profile and adds the table styles.</dd></div>
+<div><dt>What it cannot do by itself</dt><dd>LibreOffice does not load fonts or themes from an extension, so those are copied at start-up. Fonts that come from Ubuntu packages (Inter and others) must be installed by the system. A running Writer needs one restart to list new table styles.</dd></div>
+</dl>
+</section>
+</main>
+<footer>Page set in Plus Jakarta Sans (SIL Open Font License, bundled in this folder). Charts and fonts in the renders follow the pack's own palette and library. All names and figures in the sample documents are invented.</footer>
+</div>
+
+<dialog id="lb" aria-label="Full size view"><div class="inner"><button type="button" class="close">Close</button><div id="lbbody"></div></div></dialog>
+
+<script>
+(function(){
+  var lb=document.getElementById('lb'), body=document.getElementById('lbbody');
+  function setPressed(group,btn){group.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',b===btn?'true':'false')})}
+  function pairOf(fig){return JSON.parse(fig.dataset.pairs)}
+  function setTab(fig,i){var p=pairOf(fig)[i]||pairOf(fig)[0];fig.dataset.tab=i;fig.querySelector('img.b').src='images/'+p[0];
+    if(!fig.dataset.pill){fig.querySelector('img.a').src='images/'+p[1]}}
+  document.addEventListener('click',function(e){
+    var t=e.target.closest('button'); if(!t) return;
+    var fig=t.closest('.cmp'), sheet=t.closest('.sheet');
+    if(t.classList.contains('close')){lb.close();return}
+    if(fig){
+      if(t.dataset.mode){fig.dataset.mode=t.dataset.mode;setPressed(t.parentNode,t);return}
+      if(t.dataset.tab!==undefined){setTab(fig,+t.dataset.tab);setPressed(t.parentNode,t);return}
+      if(t.dataset.pill){fig.dataset.pill=t.dataset.pill;fig.querySelector('img.a').src='images/'+t.dataset.pill;setPressed(t.parentNode,t);return}
+      if(t.classList.contains('zoom')){
+        var c=fig.cloneNode(true);c.removeAttribute('id');c.querySelector('.zoom').remove();
+        c.querySelectorAll('img').forEach(function(i){i.removeAttribute('loading')});
+        body.replaceChildren(c);lb.showModal();return}
+    }
+    if(sheet){
+      if(t.dataset.mode){sheet.dataset.mode=t.dataset.mode;setPressed(t.parentNode,t);return}
+      if(t.classList.contains('cell')){
+        var side=sheet.dataset.mode, i=+t.dataset.i;
+        var other=sheet.querySelector(side==='after'?'.gb':'.ga').querySelectorAll('.cell')[i];
+        body.replaceChildren();
+        var mk=function(src,alt){var im=document.createElement('img');im.className='single';im.src=src;im.alt=alt;return im};
+        var wrap=document.createElement('div');
+        if(other){
+          var bsrc=side==='after'?other.dataset.src:t.dataset.src, asrc=side==='after'?t.dataset.src:other.dataset.src;
+          wrap.innerHTML='<figure class="cmp" data-mode="compare"><div class="stage"><img class="a" alt="After"><div class="clip"><img class="b" alt="Before"></div><input class="slide" type="range" min="0" max="100" value="50" aria-label="Reveal before (left) and after (right)"><span class="tag tb">Before</span><span class="tag ta">After</span></div><div class="bar"><div class="seg" role="group" aria-label="View"><button type="button" data-mode="before" aria-pressed="false">Before</button><button type="button" data-mode="compare" aria-pressed="true">Compare</button><button type="button" data-mode="after" aria-pressed="false">After</button></div></div></figure>';
+          var a=wrap.querySelector('.a'),b=wrap.querySelector('.b');a.src=asrc;b.src=bsrc;
+          a.onload=function(){var s=wrap.querySelector('.stage');s.style.aspectRatio=a.naturalWidth+'/'+a.naturalHeight;s.style.setProperty('--r',a.naturalWidth/a.naturalHeight)};
+        } else {wrap.appendChild(mk(t.dataset.src,'Full size render'))}
+        body.appendChild(wrap);lb.showModal();return}
+    }
+    if(t.dataset.deck){
+      document.querySelectorAll('.deck').forEach(function(d){d.hidden=d.dataset.deck!==t.dataset.deck});
+      setPressed(t.parentNode,t);return}
+  });
+  document.addEventListener('input',function(e){
+    if(!e.target.classList.contains('slide')) return;
+    e.target.closest('.stage').style.setProperty("--sp",e.target.value+'%');
+  });
+  lb.addEventListener('click',function(e){if(e.target===lb) lb.close()});
+})();
+</script>
+</body>
+</html>

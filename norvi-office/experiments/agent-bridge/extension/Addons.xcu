@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-data xmlns:oor="http://openoffice.org/2001/registry"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                    oor:name="Addons" oor:package="org.openoffice.Office">
+  <node oor:name="AddonUI">
+    <node oor:name="AddonMenu">
+      <node oor:name="dev.norvi.agent.menu" oor:op="replace">
+        <prop oor:name="Title"><value xml:lang="en-US">Agent Access</value></prop>
+        <prop oor:name="Context"><value/></prop>
+        <node oor:name="Submenu">
+          <node oor:name="m01" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:grant?level=edit</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Allow Agents to Edit This Document</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m02" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:grant?level=read</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Let Agents Only Read This Document</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m03" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:grant?level=revoke</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Stop Agent Access to This Document</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m04" oor:op="replace">
+            <prop oor:name="URL"><value>private:separator</value></prop>
+            <prop oor:name="Title"><value/></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m05" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:mode?value=ask</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Ask Before Agents Open a Document</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m06" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:mode?value=allow</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Allow Agents for Every Document</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m07" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:mode?value=off</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Turn Agent Access Off</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m08" oor:op="replace">
+            <prop oor:name="URL"><value>private:separator</value></prop>
+            <prop oor:name="Title"><value/></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m09" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:scripts</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Allow Agent Scripts (On/Off)</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+          <node oor:name="m10" oor:op="replace">
+            <prop oor:name="URL"><value>dev.norvi.agent:status</value></prop>
+            <prop oor:name="Title"><value xml:lang="en-US">Agent Access Status…</value></prop>
+            <prop oor:name="Target"><value>_self</value></prop>
+            <prop oor:name="Context"><value/></prop>
+          </node>
+        </node>
+      </node>
+    </node>
+    <node oor:name="OfficeNotebookBar">
+      <node oor:name="dev.norvi.agent.ribbon" oor:op="replace">
+        <node oor:name="r01" oor:op="replace">
+          <prop oor:name="URL"><value>dev.norvi.agent:status</value></prop>
+          <prop oor:name="Title"><value xml:lang="en-US">Agent Access</value></prop>
+          <prop oor:name="Target"><value>_self</value></prop>
+          <prop oor:name="Context"><value/></prop>
+        </node>
+        <node oor:name="r02" oor:op="replace">
+          <prop oor:name="URL"><value>dev.norvi.agent:grant?level=edit</value></prop>
+          <prop oor:name="Title"><value xml:lang="en-US">Allow Agents Here</value></prop>
+          <prop oor:name="Target"><value>_self</value></prop>
+          <prop oor:name="Context"><value/></prop>
+        </node>
+        <node oor:name="r03" oor:op="replace">
+          <prop oor:name="URL"><value>dev.norvi.agent:grant?level=revoke</value></prop>
+          <prop oor:name="Title"><value xml:lang="en-US">Stop Agents Here</value></prop>
+          <prop oor:name="Target"><value>_self</value></prop>
+          <prop oor:name="Context"><value/></prop>
+        </node>
+      </node>
+    </node>
+  </node>
+</oor:component-data>

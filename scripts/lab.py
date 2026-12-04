@@ -97,6 +97,13 @@ def stop():
             component = components.nextElement()
             if hasattr(component, "setModified"):
                 component.setModified(False)
+            # A modified embedded object (a chart an agent made) still counts as a change, and terminate()
+            # would wait on the Save dialog forever. Closing through the API never asks.
+            if hasattr(component, "close"):
+                try:
+                    component.close(True)
+                except Exception:
+                    pass
         desktop.terminate()
     except Exception:
         pass

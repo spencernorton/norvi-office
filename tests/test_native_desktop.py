@@ -126,7 +126,8 @@ class NativeDesktopTests(unittest.TestCase):
             wrapper.write_bytes(b"previous startup launcher")
             target = data / "applications/libreoffice-calc.desktop"
             target.parent.mkdir(parents=True)
-            text = "[Desktop Entry]\nType=Application\nName=Existing Calc\nExec=libreoffice --calc %U\nIcon=libreoffice-calc\n"
+            text = ("[Desktop Entry]\nType=Application\nName=Existing Calc\nExec=libreoffice --calc %U\nIcon=libreoffice-calc\n"
+                    "StartupNotify=true\nActions=New;\n[Desktop Action New]\nName=New\nExec=libreoffice --calc\n")
             target.write_text(text)
             for app in installer.APPS:
                 if app != "calc":
@@ -161,6 +162,9 @@ class NativeDesktopTests(unittest.TestCase):
                         ("usr/lib/x86_64-linux-gnu/norvi-office/libnorvi-office-header.so", "native module"),
                         ("usr/share/norvi-office/experimental/wayland-glass/extension/metadata.json", '{"uuid":"preview"}'),
                         ("usr/share/norvi-office/experimental/wayland-glass/extension/extension.js", "// compositor"),
+                        ("usr/share/norvi-office/experimental/motion/metadata.json", '{"uuid":"norvi-office-motion@norvi.local"}'),
+                        ("usr/share/norvi-office/experimental/motion/extension.js", "// motion"),
+                        ("usr/share/fontconfig/conf.avail/30-norvi-office-fonts.conf", "<fontconfig/>"),
                         ("usr/share/norvi-office/startup/assets/office.png", "suite icon"),
                         ("usr/share/norvi-office/startup/assets/apps/calc.png", "calc icon"),
                         ("usr/share/norvi-office/startup/assets/apps/writer.png", "writer icon"),
@@ -193,24 +197,48 @@ class NativeDesktopTests(unittest.TestCase):
             theme.mkdir(parents=True)
             (theme / "icon-theme.cache").write_bytes(b"existing user icon cache")
 
-            def activation(add):
+            def activation(add, uuid=installer.UUID):
+                if uuid != installer.UUID:
+                    return  # the motion extension is enabled separately
                 activation_calls.append(add)
                 if fail is True and len(activation_calls) == 1:
                     raise ValueError("activation failed")
 
+            motion_calls = []
+
+            def activate(add, uuid=installer.UUID):
+                if uuid == installer.MOTION_UUID:
+                    motion_calls.append(add)
+                    return None
+                return activation(add)
+
             with patch.object(installer, "locations", return_value=(home, data, state)), \
+                    patch.dict(installer.os.environ, {"XDG_CONFIG_HOME": str(home / ".config")}), \
                     patch.object(installer.subprocess, "run", side_effect=commands), \
                     patch.object(installer.subprocess, "check_output", side_effect=outputs), \
-                    patch.object(installer, "activation", side_effect=activation):
+                    patch.object(installer, "activation", side_effect=activate):
                 if fail:
                     with self.assertRaises(ValueError):
                         installer.install(candidate, desktop_shortcuts)
                 else:
                     installer.install(candidate, desktop_shortcuts)
                     self.assertEqual(activation_calls, [False], "Enrollment reactivated a cached native compositor")
+                    # Motion is installed and enabled for the next login; font names resolve for this user.
+                    motion_dir = data / "gnome-shell/extensions/norvi-office-motion@norvi.local"
+                    self.assertEqual((motion_dir / "extension.js").read_text(), "// motion")
+                    self.assertEqual(motion_calls, [True])
+                    fonts_conf = home / ".config/fontconfig/conf.d/30-norvi-office-fonts.conf"
+                    self.assertEqual(fonts_conf.read_text(), "<fontconfig/>")
                     installed = target.read_text()
                     self.assertIn("Name=Office Calc", installed)
                     self.assertIn("--desktop --app calc %U", installed)
+                    # The loading prompt is the feedback; a startup sequence nothing activates spins for 15 s.
+                    for entry in [*target.parent.glob("libreoffice-*.desktop"), *desktop.glob("Office*.desktop")]:
+                        if "Preview" not in entry.name:
+                            self.assertEqual(entry.read_text().count("StartupNotify=false\n"), 1, entry.name)
+                            self.assertNotIn("StartupNotify=true", entry.read_text())
+                    self.assertEqual(installed.index("StartupNotify=false") < installed.index("[Desktop Action"), True)
+                    self.exercise_refresh(installer, state, target, installed, desktop_shortcuts)
                     assets = data / "norvi-office/desktop-runtime" / installer.sha(candidate)[:16] / "usr/share/norvi-office/startup/assets"
                     # Every theme size is installed, so the launcher names the themed icon.
                     self.assertIn("Icon=norvi-office-calc\n", installed)
@@ -245,6 +273,9 @@ class NativeDesktopTests(unittest.TestCase):
                     target.write_text(installed)
                     installer.uninstall()
                     self.assertFalse(list(theme.rglob("norvi-office-*.png")), "Uninstall removes the themed icons")
+                    self.assertFalse(motion_dir.exists(), "Uninstall removes the motion extension")
+                    self.assertFalse(fonts_conf.exists(), "Uninstall removes the font substitution file")
+                    self.assertEqual(motion_calls[-1], False)
                     self.assertEqual(icon_refreshes, [str(theme), str(theme)])
                     # Re-enrollment can reuse an unchanged retained runtime.
                     installer.install(candidate, desktop_shortcuts)
@@ -258,6 +289,53 @@ class NativeDesktopTests(unittest.TestCase):
             self.assertEqual({path: path.read_bytes() for path in preview_paths}, preview_before)
             self.assertEqual(preview_document.read_bytes(), b"preview document must survive")
             self.assertEqual(json.loads(preview_manifest.read_text())["files"], preview_records)
+
+    def exercise_refresh(self, installer, state, target, installed, desktop_shortcuts):
+        """An integration installed before this change is updated in place and still uninstalls."""
+        manifest_path = state / "manifest.json"
+        writer = target.parent / "libreoffice-writer.desktop"
+        writer_text = writer.read_text()
+        manifest = json.loads(manifest_path.read_text())
+        # Rewrite every managed entry as the previous version wrote it.
+        for record in manifest["files"]:
+            path = Path(record["path"])
+            if path.suffix == ".desktop" and not record.get("removed"):
+                path.write_text(path.read_text().replace("StartupNotify=false", "StartupNotify=true"))
+                record["sha256"] = installer.sha(path)
+        # The user has edited one launcher since: it is preserved.
+        writer.write_text(writer.read_text() + "# user edit\n")
+        manifest_path.write_text(json.dumps(manifest))
+        edited = writer.read_text()
+        with patch.object(installer, "locations", return_value=(target.parents[2], target.parents[1], state)), \
+                patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            installer.refresh_entries()
+        self.assertEqual(writer.read_text(), edited)
+        self.assertIn("StartupNotify=true", edited)
+        self.assertEqual(target.read_text(), installed)
+        self.assertTrue(any(call.args[0][0] == "update-desktop-database" for call in run.call_args_list))
+        updated = json.loads(manifest_path.read_text())["files"]
+        self.assertTrue(all(installer.sha(Path(r["path"])) == r["sha256"] for r in updated
+                            if Path(r["path"]).suffix == ".desktop" and not r.get("removed") and Path(r["path"]) != writer))
+        # A second refresh has nothing left to change.
+        with patch.object(installer, "locations", return_value=(target.parents[2], target.parents[1], state)), \
+                patch.object(installer.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            installer.refresh_entries()
+        self.assertFalse(any(call.args[0][0] == "update-desktop-database" for call in run.call_args_list))
+        writer.write_text(writer_text)
+        for record in updated:
+            if Path(record["path"]) == writer:
+                record["sha256"] = installer.sha(writer)
+        manifest_path.write_text(json.dumps({**json.loads(manifest_path.read_text()), "files": updated}))
+
+    def test_quiet_startup_only_touches_the_main_group(self):
+        installer = load("native_quiet_test", ROOT / "norvi-office/experiments/desktop/integrate.py")
+        source = ("[Desktop Entry]\nName=A\nStartupNotify=true\nExec=x %U\nIcon=i\n"
+                  "[Desktop Action N]\nName=N\nExec=x\nStartupNotify=true\n")
+        out = installer.quiet_startup(source.rstrip("\n"))
+        self.assertEqual(out, "[Desktop Entry]\nName=A\nExec=x %U\nStartupNotify=false\nIcon=i\n"
+                              "[Desktop Action N]\nName=N\nExec=x\nStartupNotify=true\n")
+        self.assertEqual(installer.quiet_startup(out), out)
+        self.assertEqual((ROOT / "packaging/norvi-office.desktop").read_text().count("StartupNotify=false"), 1)
 
     def test_preview_migration_preserves_unmanaged_paths_symlinks_and_unknown_manifests(self):
         installer = load("native_preview_migration_test", ROOT / "norvi-office/experiments/desktop/integrate.py")

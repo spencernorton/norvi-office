@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.5.0 — Agents in your documents, smoother motion, finished-looking documents
+
+- **Agents can work in open documents.** The new agent bridge gives any MCP
+  agent (Claude Code, which Helios runs; Codex; Gemini CLI; opencode) 26 tools
+  that act live on Writer, Calc, Impress and Draw: Markdown-aware editing,
+  formatting, tables, Excel-style formulas with results, charts, pivot tables,
+  slides and shapes, comments and tracked changes, exports and page renders.
+  The first time an agent touches a document, a bar at the top of its window
+  asks Allow, Read only, Allow all documents or Deny. Each agent step is one
+  Ctrl+Z, and Writer edits can arrive as tracked suggestions. The MCP server is
+  `norvi-office-mcp`; `norvi-office-mcp install claude --apply` registers it.
+- **Access stays the user's decision.** Only the bar's own buttons change access
+  in one click. Allowing from the menu, or from anything else that dispatches
+  the bridge's commands (such as a link in a document), first asks "Let
+  agents…?", as does turning access back on after Off, and lowering access
+  never asks. A choice for one document wins over Allow all documents. Opening
+  an already-open document grants nothing. Agents run only commands Office
+  lists, and cannot follow links, run macros or set links that run code.
+  Python scripts stay off until the user allows them and confirms the warning.
+- **Motion.** Menus, dropdowns and tooltips fade in over 120 ms instead of
+  appearing at full opacity, mouse-wheel scrolling glides (pixel-smooth in
+  Writer and Impress), control states transition, and the loading card fades
+  out as the window appears. The popup motion is a Shell extension that the
+  desktop integration enables; it loads at the next login.
+- **Documents that look finished.** Modern default fonts, a validated
+  12-colour chart palette and chart styles, table and cell styles, six colour
+  themes and seven templates (Report, Letter, Brief, Budget and the Aurora,
+  Paper and Studio decks), with File > New starting from them. Four open
+  fonts are installed (Source Serif 4, Gelasio, Plus Jakarta Sans, Selawik),
+  and a fontconfig file substitutes open equivalents for Office and Apple font
+  names while keeping any installed original.
+- **No lingering busy cursor.** Opening a module while Office was already
+  running left GNOME's busy cursor up for its 15 s timeout. The launchers now
+  rely on Office's own loading card instead.
+
 ## 1.4.4 — Sharp application icons at every size
 
 - The application icons looked soft in the dock and menus. Each launcher named
