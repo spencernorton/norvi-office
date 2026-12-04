@@ -9,6 +9,7 @@ takes still gets the frame's generic document loader, so unknown names are cover
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -153,7 +154,8 @@ def main():
             try:
                 office.wait(20)
             except subprocess.TimeoutExpired:
-                office.kill()
+                # soffice starts soffice.bin as its child; killing only the wrapper would leave Office running.
+                os.killpg(office.pid, signal.SIGKILL)
                 office.wait(10)
         shutil.rmtree(work, ignore_errors=True)
 
