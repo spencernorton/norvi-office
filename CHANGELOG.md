@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.6.0 — Native style buttons and a finished Extensions tab
+
+- **Writer's styles are ribbon buttons.** The fixed preview box that scrolled at
+  any window size is gone. Body Text, Heading 1 to 3, Title, Subtitle, Quote,
+  Code, Emphasis, Strong, Caption and Default each have a button with a sample
+  in that style's font from the default template. The button for the cursor's
+  paragraph style, and its character style, shows pressed. A second click on
+  Emphasis or Strong takes it off again. The buttons use the width the window
+  has: twelve at 1920 px, six at 1440 px. They give way in pairs from the end,
+  and the Styles menu beside them always lists every style, with a check by
+  the current one, then Manage Styles, New Style from Selection and Update
+  Selected Style.
+- **The Extensions tab has icons and groups.** Agent access, access for this
+  document (Allow here, Read only, Stop here), the Ask / All documents / Off
+  switch and Agent scripts, then Extensions, Add-on menus and Get more. The
+  switch and Agent scripts show the current setting, whichever menu or bar
+  changed it, and this document's buttons grey out while access is off.
+  Other extensions' buttons follow. Calc, Writer, Impress and Draw share the
+  layout.
+- **Access rules are unchanged.** The ribbon's buttons stand for the menu
+  commands and never carry the access bar's key, so raising access from the
+  ribbon asks first, as the menu does; lowering it never asks. The ribbon skips
+  the notes that follow a change from the menu, because it shows the new state.
+
 ## 1.5.0 — Agents in your documents, smoother motion, finished-looking documents
 
 - **Agents can work in open documents.** The new agent bridge gives any MCP

@@ -41,8 +41,11 @@ design = set(zipfile.ZipFile(folder + "/NorviDesign.oxt").namelist())
 assert "pythonpath/norvi_agent/chart_styles.py" in bridge and "agent_bridge.py" in bridge
 assert "templates/Norvi/Report.ott" in design and "defaults/writer.ott" in design
 assert "Common.xcu" not in design, "font substitution belongs to the fontconfig file"
+assert "ribbon_commands.py" in design and "ProtocolHandler.xcu" in design, "the ribbon's style commands"
 PY
 test "$(NORVI_OFFICE_AGENT_SOCKET=/nonexistent python3 "$payload/usr/share/norvi-office/agent/norvi_office_mcp.py" tools | wc -l)" = 26
 test -d "$payload/usr/share/norvi-office/experimental/motion"
 cd /tmp
 xvfb-run -a dbus-run-session -- /usr/bin/python3 "$root/scripts/smoke_installed.py" "$payload" "$root/norvi-office/experiments/native-header/fixtures.py"
+# Writer's style buttons: their commands apply styles and report the cursor's style in real Writer.
+/usr/bin/python3 "$root/scripts/qualify_ribbon_commands.py" "$payload"

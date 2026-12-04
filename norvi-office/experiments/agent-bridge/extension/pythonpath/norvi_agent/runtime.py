@@ -82,13 +82,14 @@ def confirm(frame, text, title="Agent Access"):
         return False
 
 
-def command(ctx, frame, url):
-    """Run a dev.norvi.agent: command from a menu, the toolbar or an access bar.
+def command(ctx, frame, url, quiet=False):
+    """Run a dev.norvi.agent: command from a menu, the ribbon or an access bar.
 
     Anything that can dispatch a URL can reach this handler: a menu item, but also a hyperlink or form
     button in a document, or an agent following a link. So nothing here raises access on its own. The
     access bar's buttons carry the session key; any other request to raise access needs the user's Yes.
-    Lowering access (deny, stop, ask, off, scripts off) always works at once.
+    Lowering access (deny, stop, ask, off, scripts off) always works at once. `quiet` skips the notes that
+    follow a change (the ribbon shows the new state itself), never a question.
     """
     active = start(ctx)
     parts = urlsplit(url)
@@ -139,7 +140,7 @@ def command(ctx, frame, url):
         if value != "allow":
             active.access.allow_all = False
         active.save_config()
-        if value != "allow":
+        if value != "allow" and not quiet:
             message(frame, {"ask": "Agents will ask before working on each document.",
                             "off": "Agent access is off."}[value])
     elif action == "scripts":
@@ -149,7 +150,7 @@ def command(ctx, frame, url):
             return
         active.access.allow_scripts = not active.access.allow_scripts
         active.save_config()
-        if not active.access.allow_scripts:
+        if not active.access.allow_scripts and not quiet:
             message(frame, "Agent scripts are off.")
     elif action == "status":
         message(frame, status_text(active))

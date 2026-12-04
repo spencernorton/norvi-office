@@ -29,6 +29,8 @@ def fixture(directory):
     (share / "extensions").mkdir(parents=True)
     header.mkdir()
     (header / "calc_ribbon.py").write_text("owned artwork revision one\n")
+    for name in ("style_samples.py", "style_samples.json"):
+        (header / name).write_text("owned style samples one\n")
     ribbon = load("refresh_ribbon", ROOT / "norvi-office/experiments/native-header/calc_ribbon.py")
     icons = directory / "official-icons.zip"
     with ZipFile(icons, "w") as archive:
@@ -345,9 +347,10 @@ class PresentationRefreshTests(unittest.TestCase):
                     entry = ZipInfo(name, (2000, 1, 1, 0, 0, 0))
                     archive.writestr(entry, data)
             self.assertEqual(launch.presentation_revision(), revision)
-            for target in (launch.HEADER / "calc_ribbon.py", base, launch.calc_ribbon.SYSTEM_ICONS):
+            for target in (launch.HEADER / "calc_ribbon.py", launch.HEADER / "style_samples.py",
+                           launch.HEADER / "style_samples.json", base, launch.calc_ribbon.SYSTEM_ICONS):
                 original = target.read_bytes()
-                if target.suffix == ".py":
+                if target.suffix in (".py", ".json"):
                     target.write_bytes(original + b"new artwork\n")
                 else:
                     with ZipFile(target, "a") as archive:

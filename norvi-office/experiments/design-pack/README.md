@@ -16,7 +16,10 @@ python3 gallery/render.py --help                       # before/after renders, s
 `design_data.py` is the single source for palettes, themes, font tables and
 defaults; `build.py` turns it into registry files, themes, palettes and the
 fontconfig file, and runs `scripts/make_templates.py` (headless UNO, private
-profile) for the templates. Tests: `tests/test_design_pack.py`, run by
+profile) for the templates. `extension/ribbon_commands.py` handles the commands of
+Writer's style buttons on the Norvi ribbon (`dev.norvi.ribbon:`): it applies a
+style through Writer's own `.uno:StyleApply` and reports which style the cursor
+is in, which Writer's own style commands never tell a ribbon button. Tests: `tests/test_design_pack.py`, run by
 `scripts/check.sh`; the real-office ones skip when LibreOffice or python3-uno is
 missing, or with `NORVI_SKIP_LO=1`.
 

@@ -505,6 +505,44 @@ def draw_checks(mcp, office, out):
     expect(images, "draw render")
 
 
+class RibbonState:
+    """The access state the ribbon's Extensions tab reads, through the same dispatches its buttons use."""
+
+    def __init__(self, office, model, paths):
+        import unohelper
+        from com.sun.star.frame import XStatusListener
+        events = self.events = {}
+
+        class Listener(unohelper.Base, XStatusListener):
+            def statusChanged(self, event):
+                events[event.FeatureURL.Complete.split(":", 1)[1]] = (event.IsEnabled, event.State)
+
+            def disposing(self, _source):
+                pass
+
+        import uno
+        transformer = office.ctx.ServiceManager.createInstanceWithContext("com.sun.star.util.URLTransformer",
+                                                                          office.ctx)
+        frame = model.getCurrentController().getFrame()
+        self.listener = Listener()
+        self.bound = []
+        for path in paths:
+            url = uno.createUnoStruct("com.sun.star.util.URL")
+            url.Complete = "dev.norvi.agent:" + path
+            url = transformer.parseStrict(url)[1]
+            dispatch = frame.queryDispatch(url, "", 0)
+            expect(dispatch is not None, f"{path} has a handler")
+            dispatch.addStatusListener(self.listener, url)
+            self.bound.append((dispatch, url))
+
+    def state(self, path):
+        return self.events.get(path)
+
+    def close(self):
+        for dispatch, url in self.bound:
+            dispatch.removeStatusListener(self.listener, url)
+
+
 def access_checks(mcp, office, out):
     # Documents the user opened (not via office_open) need consent. A click on the access bar is simulated by
     # dispatching the bar's own command, which carries the session key; without the key, raising access needs
@@ -585,6 +623,14 @@ def access_checks(mcp, office, out):
     dispatch(model, "scripts", key=False)
     status, _ = mcp.call("office_status")
     expect("scripts allowed" not in status, "a keyless request cannot turn scripts on")
+    # The ribbon's command names stand for the menu commands and never carry the bar's key: a key or
+    # level appended to one is ignored, so it still needs the user's Yes.
+    for command in (f"AgentAllowHere?key={office.key}&doc={doc_id}", f"AgentModeAll?key={office.key}",
+                    f"AgentScripts?key={office.key}"):
+        dispatch(model, command, key=False)
+    status, _ = mcp.call("office_status")
+    expect(access(doc_id) == "read" and "scripts allowed" not in status and "access allow" not in status,
+           f"a ribbon command with a key raises nothing: {status}")
     link_model, link_id = user_document("Click to continue")
     text = link_model.Text
     cursor = text.createTextCursor()
@@ -629,7 +675,15 @@ def access_checks(mcp, office, out):
     expect("text" in result and other.Text.getString().count("Once.") == 1, (result, other.Text.getString()))
     expect("After consent." in link_model.Text.getString(), link_model.Text.getString())
     # A batch needing consent for three documents in turn waits for each answer, then runs every op once.
-    dispatch(other, "mode?value=ask", key=False)  # Ask again: ends "Allow all documents" without asking
+    # Ask again, from the ribbon: ends "Allow all documents" without asking. The switch showed All documents.
+    session = RibbonState(office, other, ("AgentModeAsk", "AgentModeAll"))
+    expect(session.state("AgentModeAll") == (True, True) and session.state("AgentModeAsk") == (True, False),
+           f"the switch shows a session's Allow all documents: {session.events}")
+    dispatch(other, "AgentModeAsk", key=False)
+    status, _ = mcp.call("office_status")
+    expect("all documents allowed" not in status and session.state("AgentModeAsk") == (True, True),
+           f"the ribbon's Ask ends Allow all documents: {status} {session.events}")
+    session.close()
     trio = [user_document(f"Trio {n}") for n in range(3)]
     result = {}
 
@@ -656,12 +710,21 @@ def access_checks(mcp, office, out):
            (result, [document.Text.getString() for document, _ in trio]))
 
     # Turning access off is one click; turning it back on needs the user's Yes, which headless Office never gives.
+    # The ribbon's switch reports each change, whichever command made it.
+    switch = RibbonState(office, other, ("AgentModeAsk", "AgentModeOff", "AgentScripts", "AgentAllowHere"))
+    expect(switch.state("AgentModeAsk") == (True, True) and switch.state("AgentModeOff") == (True, False),
+           f"the switch shows Ask: {switch.events}")
     dispatch(other, "mode?value=off", key=False)
     status, _ = mcp.call("office_status")
     expect("access off" in status.splitlines()[0], status)
+    expect(switch.state("AgentModeOff") == (True, True) and switch.state("AgentModeAsk") == (True, False)
+           and switch.state("AgentAllowHere")[0] is False, f"the switch follows a menu command: {switch.events}")
     dispatch(other, "mode?value=ask", key=False)
+    dispatch(other, "AgentModeAsk", key=False)
     status, _ = mcp.call("office_status")
     expect("access off" in status.splitlines()[0] and access(other_id) == "off", "a keyless request cannot leave Off")
+    expect(switch.state("AgentModeOff") == (True, True), f"the switch still shows Off: {switch.events}")
+    switch.close()
     refused = mcp.fails("writer_edit", doc=other_id, action="insert", target="end", content="While off")
     expect("turned off" in refused, refused)
     for document in (model, link_model, other, *(document for document, _ in trio)):

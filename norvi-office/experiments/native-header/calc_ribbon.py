@@ -18,6 +18,7 @@ def _sibling(name):
 
 
 accents = _sibling("accents")
+style_samples = _sibling("style_samples")
 
 SOURCE = Path("/usr/lib/libreoffice/share/config/soffice.cfg/modules/scalc/ui/notebookbar.ui")
 SOURCE_HASH = "95663027bb4325d46522b19259fe47fc85b837b6f92558f6568942b58d535804"
@@ -178,6 +179,19 @@ ICONS = {
     "redo": ("M21 10H11a7 7 0 0 0-7 7v3m17-10-6-6m6 6-6 6", "#f2eff8"),
     "print": ("M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6Zm11-2h1", "#f2eff8"),
     "menubar": ("M3 5h18M3 12h18M3 19h18", "#f2eff8"),
+    # The Extensions tab. Norvi's own commands (dev.norvi.agent:, dev.norvi.ribbon:) take the artwork named
+    # after their URL path; Extension Manager keeps its own command and takes the new puzzle.
+    "agentaccess": ("M10 3c.9 4.5 3 6.6 7.5 7.5-4.5.9-6.6 3-7.5 7.5-.9-4.5-3-6.6-7.5-7.5 4.5-.9 6.6-3 7.5-7.5Zm8.5 "
+                    "11.3c.37 1.9 1.3 2.83 3.2 3.2-1.9.37-2.83 1.3-3.2 3.2-.37-1.9-1.3-2.83-3.2-3.2 1.9-.37 2.83-1.3 "
+                    "3.2-3.2Z", "#c1aaf3"),
+    "agentallowhere": ("M13.5 3H6v18h12V7.5ZM13.5 3v4.5H18M8.8 13.6l2.2 2.2 4.2-4.4", "#c1aaf3"),
+    "agentreadhere": ("M2.5 12c2.2-4 5.4-6 9.5-6s7.3 2 9.5 6c-2.2 4-5.4 6-9.5 6s-7.3-2-9.5-6Zm9.5-2.7a2.7 2.7 0 1 1 "
+                      "0 5.4 2.7 2.7 0 0 1 0-5.4Z", "#f2eff8"),
+    "agentstophere": ("M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17ZM6 6l12 12", "#f2eff8"),
+    "agentscripts": ("M8 7.5 3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5M13.6 5l-3.2 14", "#f2eff8"),
+    "extensionmanager": ("M3.7 6.3h4.4a2.6 2.6 0 1 1 5.2 0h4.4v4.4a2.6 2.6 0 1 1 0 5.2v4.4H3.7Z", "#f2eff8"),
+    "norviaddonmenus": ("M4.5 4.5h6v6h-6Zm9 0h6v6h-6Zm-9 9h6v6h-6Zm9 0h6v6h-6Z", "#f2eff8"),
+    "getextensions": ("M12 3.5v11m-4.2-4.2L12 14.5l4.2-4.2M4.5 15.5v4h15v-4", "#f2eff8"),
 }
 
 # Commands that use the same native concept share artwork; retain their real
@@ -191,6 +205,59 @@ for alias, original in {
     "openfromcalc": "open", "openfromwriter": "open", "zoommode": "zoom",
 }.items():
     ICONS[alias] = ICONS[original]
+
+
+# Norvi's own ribbon commands: (path, ribbon label, menu label, tooltip). The engine reads a custom command's
+# labels here (Label on the ribbon, ContextLabel in menus) and, with Properties 1, takes its icon from the
+# theme file named after the URL path. The design pack handles dev.norvi.ribbon:, the agent bridge
+# dev.norvi.agent:. Style buttons appear in Writer's ribbon in this order; Heading 4 only in its menu.
+STYLE_COMMANDS = (
+    ("BodyText", "Body Text", "Body Text", "Body Text paragraph style"),
+    ("Heading1", "Heading 1", "Heading 1", "Heading 1 paragraph style"),
+    ("Heading2", "Heading 2", "Heading 2", "Heading 2 paragraph style"),
+    ("Heading3", "Heading 3", "Heading 3", "Heading 3 paragraph style"),
+    ("Title", "Title", "Title", "Title paragraph style"),
+    ("Subtitle", "Subtitle", "Subtitle", "Subtitle paragraph style"),
+    ("Quote", "Quote", "Block Quotation", "Block Quotation paragraph style"),
+    ("Code", "Code", "Preformatted Text", "Preformatted Text paragraph style"),
+    ("Emphasis", "Emphasis", "Emphasis", "Emphasis character style"),
+    ("Strong", "Strong", "Strong Emphasis", "Strong Emphasis character style"),
+    ("Caption", "Caption", "Caption", "Caption paragraph style"),
+    ("Default", "Default", "Default Paragraph Style", "Default Paragraph Style"),
+    ("Heading4", "Heading 4", "Heading 4", "Heading 4 paragraph style"),
+)
+AGENT_COMMANDS = (
+    ("AgentAccess", "Agent access", "Agent Access Status", "Who can work in this document, and recent agent edits"),
+    ("AgentAllowHere", "Allow here", "Allow Agents to Edit This Document",
+     "Let agents edit this document (asks you first)"),
+    ("AgentReadHere", "Read only", "Let Agents Only Read This Document",
+     "Let agents read but not change this document (asks you first)"),
+    ("AgentStopHere", "Stop here", "Stop Agent Access to This Document", "Stop agent access to this document"),
+    ("AgentModeAsk", "Ask", "Ask Before Agents Open a Document", "Agents ask before working on each document"),
+    ("AgentModeAll", "All documents", "Allow Agents for Every Document",
+     "Agents work on every open document without asking (asks you first)"),
+    ("AgentModeOff", "Off", "Turn Agent Access Off", "Agents cannot work on any document"),
+    ("AgentScripts", "Agent scripts", "Allow Agent Scripts", "Let agents run Python inside Office (asks you first)"),
+)
+# The access switch is text only.
+TEXT_ONLY = frozenset(("AgentModeAsk", "AgentModeAll", "AgentModeOff"))
+RIBBON_COMMANDS = (
+    *(("WriterCommands", "dev.norvi.ribbon:" + path, *labels) for path, *labels in STYLE_COMMANDS),
+    *(("GenericCommands", "dev.norvi.agent:" + path, *labels) for path, *labels in AGENT_COMMANDS),
+    ("GenericCommands", "dev.norvi.ribbon:GetExtensions", "Get more", "Get More Extensions Online",
+     "Find more extensions online"),
+)
+
+
+def add_command(tree, component, url, label, menu, tooltip):
+    item = ET.SubElement(tree, "item", {f"{{{REGISTRY}}}path": f"/org.openoffice.Office.UI.{component}/UserInterface/Commands"})
+    node = ET.SubElement(item, "node", {f"{{{REGISTRY}}}name": url, f"{{{REGISTRY}}}op": "replace"})
+    for name, text in (("Label", label), ("ContextLabel", menu), ("TooltipLabel", tooltip)):
+        field = ET.SubElement(node, "prop", {f"{{{REGISTRY}}}name": name})
+        ET.SubElement(field, "value", {"{http://www.w3.org/XML/1998/namespace}lang": "en-US"}).text = text
+    # The schema types Properties; an xs: prefix would not survive ElementTree's namespace pruning.
+    field = ET.SubElement(node, "prop", {f"{{{REGISTRY}}}name": "Properties"})
+    ET.SubElement(field, "value").text = "0" if url.split(":", 1)[1] in TEXT_ONLY else "1"
 
 
 def localize_commands(config, app="calc"):
@@ -211,6 +278,8 @@ def localize_commands(config, app="calc"):
                     f"{{{REGISTRY}}}name": field_name, f"{{{REGISTRY}}}op": "fuse",
                 })
                 ET.SubElement(field, "value", {"{http://www.w3.org/XML/1998/namespace}lang": "en-US"}).text = label
+    for component, url, label, menu, tooltip in RIBBON_COMMANDS:
+        add_command(tree, component, url, label, menu, tooltip)
     ET.register_namespace("oor", REGISTRY)
     return ET.tostring(tree, encoding="utf-8", xml_declaration=True)
 
@@ -262,6 +331,18 @@ def preview_package(source, output, app="calc", icons_source=None, appearance="d
                     f'<path d="{path}" fill="none" stroke="{color}" stroke-width="1.55" '
                     'stroke-linecap="round" stroke-linejoin="round"/></svg>'
                 )
+        # Writer's style buttons: "Aa" in each style's font, in the ribbon's ink, grey and accent.
+        sample_colours = {
+            "ink": INK if appearance == "dark" else "#2e3436",
+            "quiet": "#aaa4b7" if appearance == "dark" else "#6e6a78",
+            "accent": tint,
+            "field": ("#ffffff", ".09") if appearance == "dark" else ("#000000", ".07"),
+        }
+        samples = style_samples.load()
+        for name in samples["samples"]:
+            artwork = style_samples.svg(name, sample_colours, samples)
+            for prefix in ("sc_", "lc_", "32/"):
+                replacements[f"cmd/{prefix}{name}.svg"] = artwork
         replacements["cmd/norvi_ribbon_rule.svg"] = (
             '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="68">'
             '<path d="M.5 0v68" stroke="#81778e" stroke-opacity=".65"/></svg>'
@@ -350,11 +431,115 @@ def add_formulas_tab(tree, centred=False):
     tabs.insert(data + 1, tab)
 
 
-def set_menu_image(tree, button, identifier, icon):
-    image = widget("GtkImage", identifier, pixbuf=f"cmd/sc_{icon}.png")
+def set_menu_image(tree, button, identifier, icon, size="sc_", position="left"):
+    image = widget("GtkImage", identifier, pixbuf=f"cmd/{size}{icon}.png")
     tree.getroot().insert(0, image)
-    for name, value in (("image", identifier), ("image_position", "left"), ("always_show_image", "True")):
+    for name, value in (("image", identifier), ("image_position", position), ("always_show_image", "True")):
         ET.SubElement(button, "property", name=name).text = value
+
+
+def packed(parent, node, position, expand=False):
+    """A child with an explicit position, so a rule inserted at position 0 stays first."""
+    child = ET.SubElement(parent, "child")
+    child.append(node)
+    packing = ET.SubElement(child, "packing")
+    if expand:
+        ET.SubElement(packing, "property", name="expand").text = "True"
+        ET.SubElement(packing, "property", name="fill").text = "True"
+    ET.SubElement(packing, "property", name="position").text = str(position)
+    return child
+
+
+def prioritise(node, priority):
+    ET.SubElement(ET.SubElement(node, "style"), "class", name=f"priority-{priority}")
+
+
+def toolbar(identifier, style, commands, **properties):
+    tools = widget("sfxlo-NotebookbarToolBox", identifier, toolbar_style=style, show_arrow="False",
+                   can_focus="True", valign="center", **properties)
+    for command in commands:
+        pack(tools, widget("GtkToolButton", identifier + "-" + command.rsplit(":", 1)[-1], action_name=command))
+    return tools
+
+
+def column(identifier, *rows):
+    box = widget("GtkBox", identifier, orientation="vertical", spacing="2", valign="center")
+    for index, row in enumerate(rows):
+        packed(box, row, index)
+    return box
+
+
+def menu_button(button, label):
+    """Reuse a stock menu button with a new label, left-aligned in its row."""
+    for prop in [item for item in button.findall("property")
+                 if item.get("name").replace("-", "_") in ("label", "halign", "hexpand", "vexpand")]:
+        button.remove(prop)
+    ET.SubElement(button, "property", name="label").text = label
+    ET.SubElement(button, "property", name="halign").text = "start"
+    return button
+
+
+EXTENSIONS_TAB = {
+    "agent": ("dev.norvi.agent:AgentAccess",),
+    "document": (("dev.norvi.agent:AgentAllowHere", "dev.norvi.agent:AgentReadHere"),
+                 ("dev.norvi.agent:AgentStopHere",)),
+    "switch": ("dev.norvi.agent:AgentModeAsk", "dev.norvi.agent:AgentModeAll", "dev.norvi.agent:AgentModeOff"),
+    "scripts": ("dev.norvi.agent:AgentScripts",),
+    "manager": (".uno:ExtensionManager",),
+    "more": ("dev.norvi.ribbon:GetExtensions",),
+}
+
+
+def build_extensions_tab(tree, make_rule=None):
+    """The Extensions tab in groups: agent access; this document; the access switch and agent scripts;
+    extensions. Other extensions' own buttons still merge in after them.
+
+    Every agent button stands for a menu command, and raising access from here still asks first.
+    """
+    make_rule = make_rule or styled_rule
+    root = tree.getroot()
+    owner = {child: parent for parent in root.iter() for child in parent}
+    tab = owner[root.find(".//object[@id='ExtensionLabel']")]
+    pages = list(owner[tab])
+    page = pages[pages.index(tab) - 1].find("object")
+    merged = page.find(".//object[@id='Extension']")
+    addons = merged.find(".//object[@id='AddonCommand']")
+    button = page.find(".//object[@id='Extension-ExtensionButton:Menu Addons']")
+    # The menu button moves into the new layout; the stock right-hand box and its rule go.
+    owner[owner[button]].remove(owner[button])
+    owner[owner[addons]].remove(owner[addons])
+    remove_nodes(tree, page, [child.find("object") for child in page.findall("child")
+                              if child.find("object") is not merged])
+    for child in merged.findall("child"):
+        merged.remove(child)
+
+    def group(identifier, *children, priority=None, rule=True):
+        box = widget("VclOptionalBox", "Extension-Section-" + identifier, valign="center", vexpand="True")
+        offset = 0
+        if rule:
+            packed(box, make_rule("NorviRule" + identifier), 0)
+            offset = 1
+        for index, node in enumerate(children):
+            packed(box, node, index + offset)
+        if priority:
+            prioritise(box, priority)
+        return box
+
+    tab = EXTENSIONS_TAB
+    agent = group("NorviAgent", toolbar("NorviAgentAccess", "both", tab["agent"], icon_size="3"), rule=False)
+    set_node_property(agent, "margin_start", "18")
+    document = group("NorviDocument", column(
+        "NorviDocumentRows", *(toolbar(f"NorviDocument{index}", "both-horiz", row)
+                               for index, row in enumerate(tab["document"]))), priority=3)
+    switch = group("NorviAccess", column(
+        "NorviAccessRows", toolbar("NorviAccessMode", "text", tab["switch"]),
+        toolbar("NorviAccessScripts", "both-horiz", tab["scripts"])), priority=2)
+    set_menu_image(tree, menu_button(button, "Add-on menus"), "NorviAddonMenusIcon", "norviaddonmenus")
+    extensions = group("NorviExtensions", toolbar("NorviExtensionManager", "both", tab["manager"], icon_size="3"),
+                       column("NorviExtensionRows", button, toolbar("NorviGetExtensions", "both-horiz", tab["more"])),
+                       priority=1)
+    for index, node in enumerate((agent, document, switch, extensions, addons)):
+        packed(merged, node, index)
 
 
 FIND = (("Find", "vnd.sun.star.findbar:FocusToFindbar"), ("Replace", ".uno:SearchDialog"),
@@ -534,6 +719,10 @@ def ribbon(environment, native=False):
         target=ET.TreeBuilder(insert_comments=True))))
     build_home(tree, "dark" in environment.get("GTK_THEME", ""), styled=native)
     add_formulas_tab(tree, native)
+    # The native launcher packages the agent bridge and the design pack, which handle these buttons. The
+    # visual preview installs only the presentation package, so it keeps the stock Extensions tab.
+    if native:
+        build_extensions_tab(tree)
     extension_label = tree.find(".//object[@id='ExtensionLabel']/property[@name='label']")
     extension_label.attrib = {"name": "label"}
     extension_label.text = "E~xtensions"
@@ -543,7 +732,53 @@ def ribbon(environment, native=False):
     return output.getvalue()
 
 
-def add_new_slide(nodes, home):
+# Writer's style buttons fold away in pairs from the end as the window narrows; the Styles menu stays.
+STYLE_PAIRS = (("BodyText", "Heading1"), ("Heading2", "Heading3"), ("Title", "Subtitle"),
+               ("Quote", "Code"), ("Emphasis", "Strong"), ("Caption", "Default"))
+# The menu lists paragraph styles in Writer's own order, then character styles, then style actions.
+STYLE_MENU = (("Default", "BodyText", "Title", "Subtitle", "Heading1", "Heading2", "Heading3", "Heading4",
+               "Quote", "Code", "Caption"), ("Emphasis", "Strong"))
+STYLE_ACTIONS = (".uno:DesignerDialog", ".uno:StyleNewByExample", ".uno:StyleUpdateByExample")
+STYLES_BUTTON_WIDTH = 64
+
+
+def add_style_gallery(tree, nodes, home):
+    """Replace Writer's fixed-size style preview with native buttons that use the width the window has.
+
+    The pairs sit in their own priority box, which folds them by priority, from the end, inside whatever
+    width it gets. The Home tab's own box folds whole groups by position, last first, and measures a priority
+    box at full width until that box has been laid out once; so the gallery asks for a fixed width, the
+    Styles menu's, and takes the rest by expanding. The Home tab then never folds a group for the style
+    buttons: they give way first and come back as the window widens.
+    """
+    section = widget("VclOptionalBox", "Home-Section-NorviStyles", valign="center", vexpand="True", hexpand="True")
+    gallery = widget("sfxlo-PriorityHBox", "NorviStyleGallery", valign="center", hexpand="True",
+                     width_request=str(STYLES_BUTTON_WIDTH))
+    for index, pair in enumerate(STYLE_PAIRS):
+        box = widget("VclOptionalBox", f"NorviStylePair{index + 1}", valign="center")
+        packed(box, toolbar(f"NorviStyles{index + 1}", "both", ["dev.norvi.ribbon:" + path for path in pair],
+                            icon_size="3"), 0)
+        prioritise(box, len(STYLE_PAIRS) - index)
+        packed(gallery, box, index)
+    button = widget("svtlo-ManagedMenuButton", "Home-StylesButton:Norvi Styles", label="Styles",
+                    tooltip_text="All styles", can_focus="True", focus_on_click="False", receives_default="False",
+                    relief="none", valign="center")
+    set_menu_image(tree, button, "NorviStylesIcon", "viewsidebarstyles", size="lc_", position="top")
+    packed(gallery, button, len(STYLE_PAIRS))
+    packed(section, gallery, 0, expand=True)
+    menu = widget("GtkMenu", "Norvi Styles")
+    for index, paths in enumerate(STYLE_MENU):
+        for path in paths:
+            pack(menu, widget("GtkMenuItem", "NorviStylesMenu" + path, action_name="dev.norvi.ribbon:" + path))
+        pack(menu, widget("GtkSeparatorMenuItem", f"NorviStylesMenuRule{index}"))
+    for command in STYLE_ACTIONS:
+        pack(menu, widget("GtkMenuItem", "NorviStylesMenu" + command[5:], action_name=command))
+    tree.getroot().insert(0, menu)
+    packed(home, section, 0, expand=True)
+    nodes[section.get("id")] = section
+
+
+def add_new_slide(tree, nodes, home):
     section = widget("VclOptionalBox", "Home-Section-NorviSlides", valign="center", vexpand="True")
     tools = widget("sfxlo-NotebookbarToolBox", "NorviSlides", toolbar_style="both", show_arrow="False",
                    icon_size="3", can_focus="True", valign="center", vexpand="True")
@@ -574,9 +809,10 @@ MODULES = {
                  ("Home-InsertAnnotation", "LineB35", "SectionBottom10"),
                  ("Home-PrintPreview", "LineB35", "SectionBottom10"),
                  ("Home-Navigator", "LineB35", "SectionBottom10")),
+        "extra": add_style_gallery,
         "drop": ("Home-Shadowed", "Home-Spacing", "Home-FocusToFindbar"),
-        "sections": ("Clipboard", "Format", "Paragraph", "Style3"),
-        "rules": ("Format", "Paragraph", "Style3"),
+        "sections": ("Clipboard", "Format", "Paragraph", "NorviStyles"),
+        "rules": ("Format", "Paragraph", "NorviStyles"),
         "find": (*FIND, ("GotoPage", ".uno:GotoPage")),
     },
     "simpress": {
@@ -613,7 +849,7 @@ def build_module_home(tree, spec):
     home = page.find(".//object[@id='Home']")
     nodes = {item.get("id"): item for item in page.iter("object")}
     if "extra" in spec:
-        spec["extra"](nodes, home)
+        spec["extra"](tree, nodes, home)
     for identifier, source, destination in spec["move"]:
         move_node(nodes, identifier, source, destination)
     for identifier, key, value in (*CLIPBOARD, *spec.get("set", ())):
@@ -652,6 +888,7 @@ def module_ribbon(module):
     tree = ET.ElementTree(ET.fromstring(source, parser=ET.XMLParser(
         target=ET.TreeBuilder(insert_comments=True))))
     build_module_home(tree, spec)
+    build_extensions_tab(tree)
     extension_label = tree.find(".//object[@id='ExtensionLabel']/property[@name='label']")
     extension_label.attrib = {"name": "label"}
     extension_label.text = "E~xtensions"
