@@ -1,5 +1,61 @@
 # Journal
 
+## 2026-12-04 — 1.6.0: Writer style buttons and a grouped Extensions tab
+- Asked for after 1.5.0: the Extensions tab was three text labels, and Writer's
+  style preview was a fixed box that scrolled at any width. Mock-ups were
+  approved before building.
+- Writer's Home tab now has a button per style, with an "Aa" sample in that
+  style's font. `native-header/style_samples.py` outlines the samples from the
+  template's fonts with fontTools once; `style_samples.json` is committed, so
+  the package build needs neither. The design pack's new
+  `ribbon_commands.py` handles `dev.norvi.ribbon:`: it applies a style through
+  `.uno:StyleApply` and reports which style is current. Writer's own alias
+  commands (`.uno:Heading1ParaStyle`) never report state to a notebookbar
+  button. The handler follows these status feeds:
+  - `.uno:ParaStyle`, whose Template carries `StyleNameIdentifier` (the
+    programmatic name, the same in every language);
+  - `.uno:CharStyle`, display name only, so it is compared with the style's
+    `DisplayName`;
+  - `.uno:StyleApply`, for whether styles can be applied at all.
+- LibreOffice 26.2 findings, each with a guard or a test:
+  - A custom command's icon is named after its URL path. The engine reads its
+    labels from the UI command descriptions: Label on the ribbon,
+    ContextLabel in menus, TooltipLabel on hover. Properties 1 turns on the
+    icon. So each ribbon button needs its own path, and the agent buttons
+    (`dev.norvi.agent:AgentAllowHere` and so on) map onto the menu commands.
+    They drop any query, so they never carry the bar's key.
+  - The Home tab's `PriorityMergedHBox` folds whole groups by position, last
+    first, and ignores priorities. A `PriorityHBox` folds by priority, but it
+    measures at full width until it has been laid out once. On the first
+    layout the Home tab therefore folded the whole styles group into the
+    chevron for good. The gallery now asks for the Styles menu's width
+    (`width_request`) and expands into the rest.
+  - ElementTree drops unused namespace declarations, so a generated
+    `oor:type="xs:int"` made unopkg fail ("invalid type xs:int"). The lab
+    launcher then waited its full 300 s. A test now guards the generated
+    command list.
+  - A URL that no handler takes still gets the frame's generic document
+    loader, so a live check cannot test unknown names by `queryDispatch`.
+- Measured in the lab: twelve buttons at 1920 px, six at 1440 px, only the
+  Styles menu at 1100 px. At 860 px the paragraph group and the styles fold
+  behind the chevron together. The labels use the ribbon's font size, so fewer
+  buttons fit than in the mock-up.
+- Evidence:
+  - `tests/test_ribbon.py`, 17 tests.
+  - `scripts/qualify_ribbon_commands.py`, run by `qualify_package.sh` on the
+    candidate. It checks, in real Writer: a click applies the style, the
+    button reports pressed, one undo removes it, and a second click on a
+    character style takes it off.
+  - The bridge's `qualify.py`, every suite. The access suite adds two
+    checks: ribbon commands with a key appended raise nothing, and the switch
+    follows a menu command.
+  - Lab captures: Writer at 1920, 1440, 1100 and 860 px, a click, the Styles
+    menu and both confirmation questions; the Extensions tab in all four
+    modules.
+- Lab note: AT-SPI does not expose notebookbar buttons, so scenes click by
+  coordinates. One launch timed out after at-spi-registryd disabled the
+  "unresponsive" Office; a retry passed.
+
 ## 2026-12-04 — 1.5.0: the bridge, motion and design pack ship; access hardened after review
 - The package now carries `NorviAgentBridge.oxt`, `NorviDesign.oxt`, the MCP
   server (`/usr/bin/norvi-office-mcp`), the motion extension, 11 open font files

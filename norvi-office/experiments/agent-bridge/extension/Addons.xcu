@@ -71,27 +71,5 @@
         </node>
       </node>
     </node>
-    <node oor:name="OfficeNotebookBar">
-      <node oor:name="dev.norvi.agent.ribbon" oor:op="replace">
-        <node oor:name="r01" oor:op="replace">
-          <prop oor:name="URL"><value>dev.norvi.agent:status</value></prop>
-          <prop oor:name="Title"><value xml:lang="en-US">Agent Access</value></prop>
-          <prop oor:name="Target"><value>_self</value></prop>
-          <prop oor:name="Context"><value/></prop>
-        </node>
-        <node oor:name="r02" oor:op="replace">
-          <prop oor:name="URL"><value>dev.norvi.agent:grant?level=edit</value></prop>
-          <prop oor:name="Title"><value xml:lang="en-US">Allow Agents Here</value></prop>
-          <prop oor:name="Target"><value>_self</value></prop>
-          <prop oor:name="Context"><value/></prop>
-        </node>
-        <node oor:name="r03" oor:op="replace">
-          <prop oor:name="URL"><value>dev.norvi.agent:grant?level=revoke</value></prop>
-          <prop oor:name="Title"><value xml:lang="en-US">Stop Agents Here</value></prop>
-          <prop oor:name="Target"><value>_self</value></prop>
-          <prop oor:name="Context"><value/></prop>
-        </node>
-      </node>
-    </node>
   </node>
 </oor:component-data>

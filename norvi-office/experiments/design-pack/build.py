@@ -141,8 +141,8 @@ def setup_xcu():
 GENERATED_CONFIG = {"VCL.xcu": vcl_xcu, "Writer.xcu": writer_xcu, "Chart.xcu": chart_xcu,
                     "Setup.xcu": setup_xcu}
 ASSETS = HERE / "assets"
-STATIC_CONFIG = ("Paths.xcu", "Jobs.xcu")
-PYTHON = ("design_pack.py",)
+STATIC_CONFIG = ("Paths.xcu", "Jobs.xcu", "ProtocolHandler.xcu")
+PYTHON = ("design_pack.py", "ribbon_commands.py")
 PLAIN_PY = ("chart_styles.py", "table_styles.py")
 
 

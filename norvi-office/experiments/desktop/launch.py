@@ -81,7 +81,9 @@ def presentation_revision(accent=accents.DEFAULT):
             digest.update(len(value).to_bytes(8, "big"))
             digest.update(value)
 
-    add("calc_ribbon.py", (HEADER / "calc_ribbon.py").read_bytes())
+    # The ribbon generator and the style samples it draws into the icon theme.
+    for name in ("calc_ribbon.py", "style_samples.py", "style_samples.json"):
+        add(name, (HEADER / name).read_bytes())
     add("accent", json.dumps(accents.colours(accent), sort_keys=True).encode())
     for name, path in (("preset", SHARE / "extensions/NorviGlass.oxt"),
                        ("official-icons", calc_ribbon.SYSTEM_ICONS), *extras()):

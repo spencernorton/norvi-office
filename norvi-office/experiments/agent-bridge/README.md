@@ -38,7 +38,8 @@ There are 26 tools. `--profile compact` exposes 8, and `office_batch` still reac
 ## Safety
 
 - **Access**
-  - Off, Ask (default) or Allow, set in Tools ▸ Add-ons ▸ Agent Access or the ribbon's Extensions tab.
+  - Off, Ask (default) or Allow, set in Tools ▸ Add-ons ▸ Agent Access or the ribbon's Extensions tab, which shows
+    the current choice and greys out this document's buttons while access is off.
   - In Ask mode, the first request for a document shows a bar at the top of its window. The bar names the agent
     (for example "Helios (Claude Code)") and offers Allow, Read only, Allow all documents and Deny. The request
     waits up to 2 minutes for the answer.
@@ -48,6 +49,9 @@ There are 26 tools. `--profile compact` exposes 8, and `office_batch` still reac
     document that is already open grants nothing.
   - Anything that dispatches a URL can reach the access commands: a menu item, but also a link or form button in a
     document. So only the bar's own buttons, which carry a key made fresh each session, change access in one click.
+  - The ribbon's buttons have their own command names (`dev.norvi.agent:AgentAllowHere` and so on), because the
+    engine names a custom command's icon after its URL path. Each stands for one menu command and ignores anything
+    appended to it, so it never carries the bar's key: raising access from the ribbon asks first, as the menu does.
     Allowing from the menu, or from anything else, asks "Let agents…?" first, and so does turning access back on
     after Off. Lowering access never asks.
   - `office_command` runs only commands the document lists. It refuses those that follow links, run macros or

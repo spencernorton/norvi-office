@@ -59,10 +59,10 @@ norvi-office-mcp config opencode            # prints the entry for other clients
 ```
 
 The first request for a document shows a bar at the top of its window naming
-the agent, with Allow, Read only, Allow all documents and Deny. Agent Access in
-Tools > Add-ons (or the ribbon's Extensions tab) switches between asking,
-allowing every document and off, and allows agent scripts. Each agent step is
-one undo step. See `norvi-office/experiments/agent-bridge/README.md` for the
+the agent, with Allow, Read only, Allow all documents and Deny. The ribbon's
+Extensions tab (or Agent Access in Tools > Add-ons) switches between asking,
+allowing every document and off, and allows agent scripts; the tab shows the
+current choice. Each agent step is one undo step. See `norvi-office/experiments/agent-bridge/README.md` for the
 tools, the safety model and the qualification.
 
 ### Documents, fonts and motion
@@ -98,6 +98,15 @@ the active tab, default buttons, Base's section bars and the glow behind the
 header change as soon as the accent does. The matching dark GTK theme and the few ribbon icons drawn in
 the accent follow at the next start of the suite. Purple is the original
 Norvi lavender, also used when the desktop has no accent setting.
+
+Writer's Home tab has a button for each main style of the default template:
+Body Text, Heading 1 to 3, Title, Subtitle, Quote, Code, Emphasis, Strong,
+Caption and Default. Each shows a sample in that style's font, and the one for
+the cursor's style shows pressed. The buttons use the width the window has and
+give way in pairs from the end as it narrows; the Styles menu beside them always
+lists every style. The Extensions tab groups agent access, access to this
+document, the access switch and agent scripts, and extensions. Other
+extensions' buttons follow them.
 
 The current direct-host source keeps application pixels opaque. Native
 compositor masking and experimental client alpha are disabled while matching
