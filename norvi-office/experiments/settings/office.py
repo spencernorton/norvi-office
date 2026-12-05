@@ -3,6 +3,7 @@
 Settings are read and written through Office's own configuration service, so a change is the change the
 Options dialog would make, takes effect where Office applies it live, and is kept in the user's profile.
 """
+import os
 import threading
 
 import uno
@@ -56,6 +57,7 @@ class Office:
         self.desktop = manager.createInstanceWithContext("com.sun.star.frame.Desktop", self.ctx)
         self.helper = manager.createInstanceWithContext("com.sun.star.frame.DispatchHelper", self.ctx)
         self.lock = threading.Lock()
+        self.measures_metric = None
 
     def on_gone(self, callback):
         """Call back, on a bridge thread, when the connection to this Office ends: Office closed, restarted
@@ -71,20 +73,44 @@ class Office:
             "com.sun.star.configuration.ConfigurationAccess"
         return self.provider.createInstanceWithArguments(service, (pv("nodepath", path),))
 
+    def metric(self):
+        """Whether this Office measures in metric. LibreOffice decides by its locale's measurement system: the
+        locale set for number and date formats, or else the process locale (LC_ALL, LC_CTYPE, LANG)."""
+        if self.measures_metric is None:
+            tag = self.node("/org.openoffice.Setup/L10N").getPropertyValue("ooSetupSystemLocale") or next(
+                (os.environ[name] for name in ("LC_ALL", "LC_CTYPE", "LANG") if os.environ.get(name)), "")
+            language, _, rest = tag.split(".")[0].replace("_", "-").partition("-")
+            locale = uno.createUnoStruct("com.sun.star.lang.Locale")
+            if language in ("", "C", "POSIX"):
+                language, rest = "en", "US"
+            locale.Language, locale.Country = language, rest.split("-")[0]
+            data = self.ctx.ServiceManager.createInstanceWithContext("com.sun.star.i18n.LocaleData2", self.ctx)
+            self.measures_metric = data.getLocaleItem(locale).measurementSystem != "US"
+        return self.measures_metric
+
+    def prop(self, setting):
+        """The property LibreOffice reads for a setting here (units differ in non-metric locales)."""
+        return setting.nonmetric if setting.nonmetric and not self.metric() else setting.prop
+
     def read(self, setting):
         with self.lock:
-            return self.node(setting.node).getPropertyValue(setting.prop)
+            node = self.node(setting.node)
+            value = node.getPropertyValue(self.prop(setting))
+            for other in setting.also:
+                value = value and node.getPropertyValue(other)
+            return value
 
     def write(self, setting, value):
         """Store a value as the property's declared type, then commit it to the profile."""
         with self.lock:
             node = self.node(setting.node, update=True)
-            kind = node.getPropertySetInfo().getPropertyByName(setting.prop).Type.typeName
-            if kind in ("short", "long", "hyper"):
-                value = int(round(value))
-            elif kind == "double":
-                value = float(value)
-            uno.invoke(node, "setPropertyValue", (setting.prop, uno.Any(kind, value)))
+            for prop in (self.prop(setting), *setting.also):
+                kind = node.getPropertySetInfo().getPropertyByName(prop).Type.typeName
+                if kind in ("short", "long", "hyper"):
+                    value = int(round(value))
+                elif kind == "double":
+                    value = float(value)
+                uno.invoke(node, "setPropertyValue", (prop, uno.Any(kind, value)))
             node.commitChanges()
             if setting.key in spec.OPEN_WINDOWS:
                 self.show_in_open_windows(setting, value)

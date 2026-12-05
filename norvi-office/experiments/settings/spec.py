@@ -40,6 +40,8 @@ class Setting:
     unset_value: object = None   # or the option an unset value behaves as
     requires: str = ""           # key of a switch that must be on ("!key": off) for this setting to apply
     scope: str = ""              # whom a setting reaches, when not every open document: "spreadsheets opened ..."
+    also: tuple = ()             # more properties of the same node that LibreOffice only uses together with prop
+    nonmetric: str = ""          # the property LibreOffice reads instead where the locale does not measure in metric
 
 
 @dataclass(frozen=True)
@@ -102,8 +104,6 @@ CATEGORIES = (
             text("surname", "Last name", "/org.openoffice.UserProfile/Data", "sn"),
             text("initials", "Initials", "/org.openoffice.UserProfile/Data", "initials"),
             text("email", "Email", "/org.openoffice.UserProfile/Data", "mail"),
-            switch("use_user_data", "Use my name in document properties", COMMON + "/Save/Document", "UseUserData",
-                   "The author of new documents and the last person to save them"),
         ), "Comments, tracked changes and document properties show this name."),
         Group("Starting Office", (
             switch("tips", "Show a tip when Office starts", COMMON + "/Misc", "ShowTipOfTheDay"),
@@ -225,7 +225,7 @@ CATEGORIES = (
         )),
         Group("Typing", (
             switch("direct_cursor", "Click anywhere to type", WRITER + "/Cursor/DirectCursor", "UseDirectCursor",
-                   "Places the cursor in empty space on the page"),
+                   "Places the cursor in empty space on the page", scope="Writer windows opened from now on"),
             switch("completion", "Complete words while typing", WRITER + "/AutoFunction/Completion", "Enable"),
             number("completion_min", "Shortest word to complete", WRITER + "/AutoFunction/Completion",
                    "MinWordLen", 5, 50, unit="letters", requires="completion"),
@@ -310,7 +310,8 @@ CATEGORIES = (
             switch("presenter_console", "Presenter console on a second display", IMPRESS + "/Misc/Start",
                    "EnablePresenterScreen", "Notes, timer and the next slide for you; the slide for the audience"),
             switch("remote", "Allow the Impress Remote app", IMPRESS + "/Misc/Start", "EnableSdremote"),
-            choice("impress_unit", "Units", IMPRESS + "/Layout/Other/MeasureUnit", "Metric", UNITS),
+            choice("impress_unit", "Units", IMPRESS + "/Layout/Other/MeasureUnit", "Metric", UNITS,
+                   nonmetric="NonMetric"),
         )),
         Group("Editing slides and drawings", (
             switch("quick_edit", "Edit text with one click", IMPRESS + "/Misc/TextObject", "QuickEditing"),
@@ -321,7 +322,9 @@ CATEGORIES = (
         )),
         Group("Show", (
             switch("impress_rulers", "Rulers", IMPRESS + "/Layout/Display", "Ruler"),
-            switch("impress_guides", "Guides while moving", IMPRESS + "/Layout/Display", "Helpline"),
+            switch("impress_guides", "Guides while moving", IMPRESS + "/Layout/Display", "Guide",
+                   "Lines along the edges of what you move"),
+            switch("impress_snap_lines", "Guides dragged from the rulers", IMPRESS + "/Layout/Display", "Helpline"),
             switch("impress_bezier", "All control points in the Bézier editor", IMPRESS + "/Layout/Display",
                    "Bezier"),
             switch("impress_contour", "The outline of each object", IMPRESS + "/Layout/Display", "Contour"),
@@ -329,12 +332,11 @@ CATEGORIES = (
         Group("Draw", (
             switch("draw_quick_edit", "Edit text with one click", DRAW + "/Misc/TextObject", "QuickEditing"),
             switch("draw_rulers", "Rulers", DRAW + "/Layout/Display", "Ruler"),
-            choice("draw_unit", "Units", DRAW + "/Layout/Other/MeasureUnit", "Metric", UNITS),
+            choice("draw_unit", "Units", DRAW + "/Layout/Other/MeasureUnit", "Metric", UNITS, nonmetric="NonMetric"),
         )),
         Group("Printing presentations", (
             switch("print_slide_name", "Slide name", IMPRESS + "/Print/Other", "PageName"),
-            switch("print_date", "Date", IMPRESS + "/Print/Other", "Date"),
-            switch("print_time", "Time", IMPRESS + "/Print/Other", "Time"),
+            switch("print_date_time", "Date and time", IMPRESS + "/Print/Other", "Date", also=("Time",)),
             switch("print_hidden", "Hidden slides", IMPRESS + "/Print/Other", "HiddenPage"),
         )),
     ), "Impress and Draw read these settings when Office starts, so changes apply after a restart.", restart=True),

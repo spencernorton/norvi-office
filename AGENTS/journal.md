@@ -25,7 +25,15 @@
   stop and the document language. The Options dialog writes them into the
   current document (`scmod.cxx`, `appopt.cxx`), and the design pack's default
   templates (`defaults/writer.ott`, `calc.ots`) set them for new ones, so a
-  switch for all of Office could not keep its promise.
+  switch for all of Office could not keep its promise. "Use my name in
+  document properties" went for the same reason: saving checks each
+  document's `ApplyUserData`, which the default templates switch on.
+- Impress and Draw units are `MeasureUnit/Metric` or `NonMetric` by the
+  locale's measurement system (`LocaleData2`), as `drawdoc.cxx` decides.
+  "Guides while moving" is `Layout/Display/Guide`; `Helpline` is the guides
+  dragged from the rulers. Impress prints the date and time together, so
+  one switch writes both. The direct cursor is cached in each Writer view, so
+  it says it reaches windows opened from now on.
 - The window is opaque. The owner's desktop stylesheet makes windows glass and
   the blur covers only the wallpaper, so a settings window over a document
   showed its text under every row (lab capture).

@@ -75,7 +75,9 @@ class SpecTests(unittest.TestCase):
         """LibreOffice keeps these in each document, and Norvi's default templates set them too (defaults/
         writer.ott, calc.ots), so a switch for all of Office could not keep its promise: they are not offered."""
         keys = {setting.key for _c, _g, setting in spec.settings()}
-        for key in ("writer_tab", "document_language", "case_sensitive", "precision_shown", "whole_cells",
+        # use_user_data: saving checks each document's ApplyUserData, which the default templates switch on.
+        for key in ("use_user_data", "writer_tab", "document_language", "case_sensitive", "precision_shown",
+                    "whole_cells",
                     "find_labels", "iterations", "iteration_steps", "sheet_count", "show_zero", "show_comment_marks",
                     "show_headers", "show_sheet_tabs", "show_outline"):
             self.assertNotIn(key, keys)
@@ -420,6 +422,9 @@ class RealOfficeTests(unittest.TestCase):
                 continue
             with self.subTest(setting.key):
                 self.assertIn(self.kind_of(setting), types[setting.kind])
+                info = self.office.node(setting.node).getPropertySetInfo()
+                for other in (*setting.also, *([setting.nonmetric] if setting.nonmetric else [])):
+                    self.assertTrue(info.hasPropertyByName(other), other)
                 value = self.office.read(setting)
                 if setting.kind == "choice" and value is not None:
                     self.assertIn(value, [option[0] for option in setting.options] + [""])
@@ -436,6 +441,28 @@ class RealOfficeTests(unittest.TestCase):
                 self.office.write(settings[key], value)
                 stored = self.office.read(settings[key])
                 self.assertEqual(stored, int(round(value)) if isinstance(value, float) else value)
+
+    def test_units_follow_the_locales_measurement_system(self):
+        settings = {setting.key: setting for _c, _g, setting in spec.settings()}
+        self.assertIsInstance(self.office.metric(), bool)
+        node = lambda: self.office.node(settings["impress_unit"].node)  # noqa: E731
+        saved = self.office.measures_metric
+        try:
+            for metric, prop, value in ((True, "Metric", 1), (False, "NonMetric", 7)):
+                self.office.measures_metric = metric
+                self.office.write(settings["impress_unit"], value)
+                self.assertEqual(node().getPropertyValue(prop), value)
+                self.assertEqual(self.office.read(settings["impress_unit"]), value)
+        finally:
+            self.office.measures_metric = saved
+
+    def test_date_and_time_print_together(self):
+        setting = next(s for _c, _g, s in spec.settings() if s.key == "print_date_time")
+        for value in (True, False):
+            self.office.write(setting, value)
+            node = self.office.node(setting.node)
+            self.assertEqual((node.getPropertyValue("Date"), node.getPropertyValue("Time")), (value, value))
+            self.assertEqual(self.office.read(setting), value)
 
     def test_folders_resolve_office_variables(self):
         work = next(s for _c, _g, s in spec.settings() if s.key == "work_folder")

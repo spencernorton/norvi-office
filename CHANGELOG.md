@@ -5,7 +5,7 @@
 - **The settings gear opens Office Settings.** A settings window in the style of
   the desktop's own: eleven sections in a sidebar (General, Appearance, Saving &
   Files, Writer, Calc, Impress & Draw, Language & Proofing, Privacy & Security,
-  Printing & PDF, Agents, Advanced) and 174 settings in plain language, with
+  Printing & PDF, Agents, Advanced) and 173 settings in plain language, with
   search across all of them. Each one changes the setting LibreOffice itself
   uses, so nothing is lost by using it instead of the Options dialog, which
   stays one click away in Advanced.
