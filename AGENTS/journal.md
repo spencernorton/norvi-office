@@ -1,5 +1,57 @@
 # Journal
 
+## 2026-12-05 — 1.7.0: Office Settings
+- Spencer chose Design 2 (a Helios-style settings window) and asked for more
+  options than the six-tab demo, then confirmed the sidebar. Office Settings is
+  `experiments/settings/`: `spec.py` lists sections, groups and settings, each
+  bound to a configuration node and property; `office.py` reads and writes them
+  over the Office's own pipe; `agents.py` reads `norvi-office-mcp status` and
+  changes access only through `dev.norvi.agent:` commands (no bar key, so
+  raising asks in Office); `app.py` is the GTK 4/libadwaita window.
+- Values were checked against the LibreOffice 26.2 schema and C++:
+  `SymbolSet` 2 means automatic (3 is extra large); Writer's tracked-change
+  attributes share one numbering where 3 strikes deletions through
+  (`modcfg.cxx`; the schema's Delete enumeration is wrong); the
+  `IsAllowAnimated*` properties are obsolete (`AllowAnimated*` are read);
+  keeping VBA on save is `Filter/Import/VBA/Save`; `DisableActiveContent`
+  blocks only OLE and DDE.
+- Writer and Calc reload changed configuration into module defaults, but each
+  open window keeps its own view options, so display settings are also set
+  through the window's view settings (`spec.OPEN_WINDOWS`). Impress and Draw
+  never reload (`SdOptionsItem::Notify` is empty): their page says so.
+- Settings LibreOffice keeps in each document are not offered: Calc's
+  calculation options, sheet count and per-sheet display (zero values,
+  comment markers, headers, sheet tabs, outline symbols), Writer's default tab
+  stop and the document language. The Options dialog writes them into the
+  current document (`scmod.cxx`, `appopt.cxx`), and the design pack's default
+  templates (`defaults/writer.ott`, `calc.ots`) set them for new ones, so a
+  switch for all of Office could not keep its promise. "Use my name in
+  document properties" went for the same reason: saving checks each
+  document's `ApplyUserData`, which the default templates switch on.
+- Impress and Draw units are `MeasureUnit/Metric` or `NonMetric` by the
+  locale's measurement system (`LocaleData2`), as `drawdoc.cxx` decides.
+  "Guides while moving" is `Layout/Display/Guide`; `Helpline` is the guides
+  dragged from the rulers. Impress prints the date and time together, so
+  one switch writes both. The direct cursor and Writer's units are cached in
+  each Writer view, so they say they reach windows opened from now on. Calc's
+  shortcut set is not offered: the Options dialog also rewrites the shortcut
+  map (`ScDocShell::ResetKeyBindings`). The middle mouse button reaches the
+  toolkit only at start, so it says it needs a restart.
+- The window is opaque. The owner's desktop stylesheet makes windows glass and
+  the blur covers only the wallpaper, so a settings window over a document
+  showed its text under every row (lab capture).
+- The gear spawns the window without Office's private environment: the header
+  key, `GTK3_MODULES`, `SAL_USE_VCLPLUGIN`, and `GTK_THEME`, which made
+  libadwaita draw no backgrounds at all.
+- `options_tidy.xcu` hides 19 Options pages by default; the tidy switch creates
+  missing set entries when it needs to.
+- Office kept running with no window after its last window closed (reproduced
+  in the lab), so updates waited for a restart. `launch.retire_idle()` closes
+  such an idle Office when a presentation refresh is waiting.
+- `scripts/lab_settings.py` drives the flow in the lab. GTK 4's accessible
+  window coordinates count from the visible frame, and a window that has only
+  just appeared reports no geometry yet.
+
 ## 2026-12-05 — 1.6.1: theme window buttons and the Helios gear
 - Spencer asked for the Settings icon Helios uses, and for the window buttons
   "same as everything else". Helios 0.128.0 builds its settings button from the

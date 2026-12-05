@@ -80,7 +80,7 @@ def build(output):
         copy_source(source / "experiments/startup", share / "startup", runtime_only=True)
         (share / "startup/package-mode").write_text("Shared runtime managed by APT\n")
         experimental = share / "experimental"
-        for name in ("native-header", "wayland-glass", "motion", "live-tools", "data-model", "desktop"):
+        for name in ("native-header", "wayland-glass", "motion", "live-tools", "data-model", "desktop", "settings"):
             copy_source(source / "experiments" / name, experimental / name, runtime_only=True)
         modules = stage / "usr/lib/x86_64-linux-gnu/norvi-office"
         modules.mkdir(parents=True)
@@ -128,13 +128,15 @@ def build(output):
         binary = stage / "usr/bin"
         binary.mkdir(parents=True)
         for command, target in (("norvi-office", "startup/launch.py"), ("norvi-office-integrate", "startup/integrate.py"),
-                                ("norvi-office-mcp", "agent/norvi_office_mcp.py")):
+                                ("norvi-office-mcp", "agent/norvi_office_mcp.py"),
+                                ("norvi-office-settings", "experimental/settings/app.py")):
             wrapper = binary / command
             wrapper.write_text('#!/usr/bin/python3\nfrom pathlib import Path\nimport runpy\nrunpy.run_path(str(Path(__file__).resolve().parents[1] / "share/norvi-office/' + target + '"), run_name="__main__")\n')
             wrapper.chmod(0o755)
         applications = stage / "usr/share/applications"
         applications.mkdir()
-        shutil.copy2(ROOT / "packaging/norvi-office.desktop", applications / "norvi-office.desktop")
+        for entry in ("norvi-office.desktop", "dev.norvi.OfficeSettings.desktop"):
+            shutil.copy2(ROOT / "packaging" / entry, applications / entry)
         icons = stage / "usr/share/icons/hicolor/256x256/apps"
         icons.mkdir(parents=True)
         shutil.copy2(ROOT / "packaging/office-256.png", icons / "norvi-office.png")

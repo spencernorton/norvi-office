@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import sysconfig
 import threading
 import time
 
@@ -30,6 +32,47 @@ API = """<node><interface name="dev.norvi.OfficeHeader">
     <arg type="b" direction="out"/>
   </method>
 </interface></node>"""
+
+
+SETTINGS = Path(__file__).resolve().parents[1] / "settings/app.py"
+# What Office's own processes carry that Office Settings must not: the header's secret, and the GTK 3
+# module, theme and toolkit choices that belong to Office alone (libadwaita styles itself; a GTK_THEME
+# meant for Office's GTK 3 would override it).
+PRIVATE = ("NORVI_OFFICE_HEADER_TOKEN", "GTK3_MODULES", "GTK_THEME", "SAL_USE_VCLPLUGIN", "NORVI_OFFICE_STYLE",
+           "NORVI_OFFICE_POPUP_SCHEMAS")
+
+
+def typelibs(*names, environ=os.environ):
+    """Whether GObject typelibs are installed, without loading GTK 4 into this GTK-free process."""
+    folders = [Path(path) for path in environ.get("GI_TYPELIB_PATH", "").split(":") if path]
+    folders += [Path("/usr/lib", sysconfig.get_config_var("MULTIARCH") or "", "girepository-1.0"),
+                Path("/usr/lib/girepository-1.0")]
+    return all(any((folder / f"{name}.typelib").is_file() for folder in folders) for name in names)
+
+
+def open_settings(pipe, environ=os.environ, spawn=subprocess.Popen):
+    """Start Office Settings, the window the gear opens, for the Office on this pipe. A second start only
+    brings the open window forward (it is a single-instance application). False when it cannot run here,
+    so the gear opens LibreOffice's own options instead."""
+    if not SETTINGS.is_file() or not typelibs("Gtk-4.0", "Adw-1", environ=environ):
+        return False
+    env = {key: value for key, value in environ.items() if key not in PRIVATE}
+    root = environ.get("NORVI_OFFICE_SESSION_DIR")
+    try:
+        log = open(Path(root, "settings.log"), "ab") if root else subprocess.DEVNULL
+    except OSError:
+        log = subprocess.DEVNULL  # a log is no reason to refuse the window
+    try:
+        process = spawn([sys.executable, str(SETTINGS), "--pipe", pipe], env=env, stdin=subprocess.DEVNULL,
+                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError:
+        return False
+    finally:
+        if log is not subprocess.DEVNULL:
+            log.close()
+    # Reaped by the main loop when it exits, so closed windows leave no zombie behind.
+    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, process.pid, lambda *_: None)
+    return True
 
 
 class Status(unohelper.Base, XStatusListener):
@@ -196,7 +239,7 @@ class Broker:
                         return self.enabled(frame, command)
                     # The header waits 30 s for an action, so a busy Office still gets the click.
                     allowed = on_main(self.main, ready, 25)
-                if allowed:
+                if allowed and not (command == "settings" and open_settings(self.pipe)):
                     # Dispatch against the matched frame, preserving LibreOffice's
                     # own Save/Open dialogs, undo manager and command semantics.
                     self.dispatcher.executeDispatch(frame, COMMANDS[command], "", 0, ())

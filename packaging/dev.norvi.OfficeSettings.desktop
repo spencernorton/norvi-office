@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Office Settings
+Comment=Settings for documents, spreadsheets, presentations and agents
+Icon=norvi-office
+Exec=/usr/bin/norvi-office-settings
+Terminal=false
+NoDisplay=true
+StartupNotify=true
+Categories=Settings;
