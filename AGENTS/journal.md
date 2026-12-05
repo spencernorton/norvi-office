@@ -32,8 +32,11 @@
   locale's measurement system (`LocaleData2`), as `drawdoc.cxx` decides.
   "Guides while moving" is `Layout/Display/Guide`; `Helpline` is the guides
   dragged from the rulers. Impress prints the date and time together, so
-  one switch writes both. The direct cursor is cached in each Writer view, so
-  it says it reaches windows opened from now on.
+  one switch writes both. The direct cursor and Writer's units are cached in
+  each Writer view, so they say they reach windows opened from now on. Calc's
+  shortcut set is not offered: the Options dialog also rewrites the shortcut
+  map (`ScDocShell::ResetKeyBindings`). The middle mouse button reaches the
+  toolkit only at start, so it says it needs a restart.
 - The window is opaque. The owner's desktop stylesheet makes windows glass and
   the blur covers only the wallpaper, so a settings window over a document
   showed its text under every row (lab capture).

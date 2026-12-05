@@ -118,7 +118,7 @@ CATEGORIES = (
             switch("file_dialogs", "Use the desktop's file dialogs", COMMON + "/Misc", "UseSystemFileDialog"),
             switch("print_dialog", "Use the desktop's print dialog", COMMON + "/Misc", "UseSystemPrintDialog"),
             choice("middle_button", "Middle mouse button", COMMON + "/View/Dialog", "MiddleMouseButton",
-                   ((0, "Does nothing"), (1, "Scrolls automatically"), (2, "Pastes the selection"))),
+                   ((0, "Does nothing"), (1, "Scrolls automatically"), (2, "Pastes the selection")), restart=True),
         )),
         Group("Accessibility", (
             switch("a11y_check", "Check accessibility while editing", COMMON + "/Accessibility",
@@ -203,7 +203,8 @@ CATEGORIES = (
     )),
     Category("writer", "Writer", "x-office-document-symbolic", (
         Group("Units", (
-            choice("writer_unit", "Units", WRITER + "/Layout/Other", "MeasureUnit", UNITS, unset="Automatic"),
+            choice("writer_unit", "Units", WRITER + "/Layout/Other", "MeasureUnit", UNITS, unset="Automatic",
+                   scope="Writer windows opened from now on"),
         )),
         Group("Formatting marks", (
             switch("mark_paragraph", "Paragraph ends", WRITER + "/Content/NonprintingCharacter", "ParagraphEnd"),
@@ -297,10 +298,6 @@ CATEGORIES = (
             switch("skip_empty_pages", "Skip empty pages", CALC + "/Print/Page", "EmptyPages", invert=True),
             switch("print_all_sheets", "Print every sheet, not just the selected ones", CALC + "/Print/Other",
                    "AllSheets"),
-        )),
-        Group("Keyboard", (
-            choice("calc_keys", "Keyboard shortcuts", CALC + "/Compatibility/KeyBindings", "BaseGroup",
-                   ((0, "Default"), (1, "OpenOffice.org legacy")), unset_value=0),
         )),
     ), "Each spreadsheet keeps its own calculation settings (iterations, precision, case, labels) and its "
        "zero values, comment markers, headers, sheet tabs and outline symbols: change them in that spreadsheet."),

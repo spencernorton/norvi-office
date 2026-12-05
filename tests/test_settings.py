@@ -76,7 +76,8 @@ class SpecTests(unittest.TestCase):
         writer.ott, calc.ots), so a switch for all of Office could not keep its promise: they are not offered."""
         keys = {setting.key for _c, _g, setting in spec.settings()}
         # use_user_data: saving checks each document's ApplyUserData, which the default templates switch on.
-        for key in ("use_user_data", "writer_tab", "document_language", "case_sensitive", "precision_shown",
+        # calc_keys: the Options dialog also rewrites Calc's shortcut map (ScDocShell::ResetKeyBindings).
+        for key in ("use_user_data", "calc_keys", "writer_tab", "document_language", "case_sensitive", "precision_shown",
                     "whole_cells",
                     "find_labels", "iterations", "iteration_steps", "sheet_count", "show_zero", "show_comment_marks",
                     "show_headers", "show_sheet_tabs", "show_outline"):
