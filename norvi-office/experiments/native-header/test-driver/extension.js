@@ -51,7 +51,7 @@ export default class Driver extends Extension {
             const f = w.get_frame_rect();
             const b = w.get_buffer_rect();
             return {app: w.get_wm_class(), opacity: actor.opacity, title: w.get_title(), type: w.get_window_type(),
-                parent: w.get_transient_for()?.get_wm_class() ?? null,
+                parent: w.get_transient_for()?.get_wm_class() ?? null, focus: w.has_focus(),
                 frame: [f.x, f.y, f.width, f.height], buffer: [b.x, b.y, b.width, b.height]};
         }));
     }

@@ -6,4 +6,7 @@
     <manifest:file-entry
         manifest:full-path="norvi_glass.xcu"
         manifest:media-type="application/vnd.sun.star.configuration-data"/>
+    <manifest:file-entry
+        manifest:full-path="options_tidy.xcu"
+        manifest:media-type="application/vnd.sun.star.configuration-data"/>
 </manifest:manifest>

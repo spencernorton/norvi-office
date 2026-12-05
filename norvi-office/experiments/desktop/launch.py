@@ -328,6 +328,43 @@ def running(root, profile):
         ("-env:UserInstallation=" + profile.as_uri()).encode() in process.split(b"\0")
 
 
+def retire_idle(root, profile, env, wait=15, run=None):
+    """Close an Office that is still running with no window open when an updated presentation is waiting.
+
+    Office can outlive its last window, and a launch then reuses it: the refresh, which never touches a live
+    profile, would wait for a restart nobody makes. With nothing open, closing it loses nothing, so this
+    launch starts the updated Office instead. An Office with any window or document open is left alone.
+    The check and the close run together on Office's main thread, so nothing can open in between; when
+    Office is too busy to run them, it is left alone too."""
+    try:
+        ready = json.loads((root / "profile-ready.json").read_text())
+        if not running(root, profile) or ready.get("presentation_revision") == presentation_revision(
+                env.get("NORVI_OFFICE_ACCENT") or accents.DEFAULT):
+            return False
+        context = connect(json.loads((root / "running.json").read_text())["pipe"], profile)
+        manager = context.ServiceManager
+        desktop = manager.createInstanceWithContext("com.sun.star.frame.Desktop", context)
+        if run is None:
+            from actions import on_main as run
+
+        def close_if_idle():
+            if desktop.getFrames().getCount() or desktop.getComponents().createEnumeration().hasMoreElements():
+                return False
+            try:
+                return bool(desktop.terminate())
+            except Exception:
+                return True  # the connection closes as Office exits
+        main = manager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", context)
+        if not run(main, close_if_idle, 10):
+            return False
+    except Exception:
+        return False
+    until = time.monotonic() + wait
+    while running(root, profile) and time.monotonic() < until:
+        time.sleep(.1)
+    return not running(root, profile)
+
+
 HELPERS = {"broker": "actions.py", "geometry": "geometry_relay.py"}
 
 
@@ -391,6 +428,7 @@ def launch(app, files):
         original = Path.cwd()
         os.chdir(root)
         try:
+            retire_idle(root, root / "profile-calc", env)
             # Headless profile creation never loads the native GTK module.
             profile = initialize(root, env)
         finally:

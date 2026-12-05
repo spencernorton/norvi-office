@@ -16,7 +16,7 @@ if [[ ${1:-} != --inside ]]; then
     stage="$output/stage/usr"
     share="$stage/share/norvi-office"
     mkdir -p "$share/experimental" "$share/extensions" "$stage/lib/x86_64-linux-gnu/norvi-office"
-    for part in native-header wayland-glass desktop motion; do
+    for part in native-header wayland-glass desktop motion settings; do
         cp -a "$root/norvi-office/experiments/$part" "$share/experimental/"
     done
     cp -a "$root/norvi-office/experiments/startup" "$share/startup"
