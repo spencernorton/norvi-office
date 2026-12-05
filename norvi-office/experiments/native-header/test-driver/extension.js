@@ -114,7 +114,8 @@ export default class Driver extends Extension {
     }
 
     Resize(width, height) {
-        if (width < 700 || width > 1400 || height < 450 || height > 850)
+        // Up to a 4K monitor, for resize measurements at desktop sizes.
+        if (width < 700 || width > 3840 || height < 450 || height > 2160)
             throw new Error('Invalid fixture size');
         this.officeWindow().move_resize_frame(true, 68, 68, width, height);
     }

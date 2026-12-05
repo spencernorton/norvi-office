@@ -9,11 +9,53 @@ import geometry  # noqa: E402
 
 Atspi, Gio, GLib = geometry.Atspi, geometry.Gio, geometry.GLib
 pending = 0
+EVENTS = ("object:bounds-changed", "object:children-changed", "object:state-changed:showing")
+# Listening for layout events makes every application on the accessibility bus send them, and a resize
+# moves every widget: listen only while the Shell side of the glass experiment is there to read reports.
+relay = {"listener": None, "timer": 0}
+
+
+def reader_present():
+    """Whether the Shell exports the interface these reports go to (the glass experiment's extension)."""
+    try:
+        reply = Gio.bus_get_sync(Gio.BusType.SESSION, None).call_sync(
+            "org.gnome.Shell", "/dev/norvi", "org.freedesktop.DBus.Introspectable", "Introspect", None,
+            GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 500, None)
+    except GLib.Error:
+        return False
+    return '<node name="OfficeGeometry"' in reply.unpack()[0]
+
+
+def start():
+    if relay["listener"] is None:
+        listener = Atspi.EventListener.new(layout_changed)
+        for event in EVENTS:
+            listener.register(event)
+        relay["listener"] = listener
+        relay["timer"] = GLib.timeout_add(200, tick)
+
+
+def stop():
+    listener, relay["listener"] = relay["listener"], None
+    if listener is not None:
+        for event in EVENTS:
+            listener.deregister(event)
+    if relay["timer"]:
+        GLib.source_remove(relay["timer"])
+        relay["timer"] = 0
+
+
+def watch():
+    if reader_present():
+        start()
+    else:
+        stop()
+    return GLib.SOURCE_CONTINUE
 
 
 def layout_changed(event):
     global pending
-    if pending:
+    if pending or relay["listener"] is None:
         return
     try:
         application = event.source.get_application()
@@ -25,7 +67,8 @@ def layout_changed(event):
     def update():
         global pending
         pending = 0
-        report()
+        if not report():
+            stop()  # the reader went away; watch() starts again when it is back
         return GLib.SOURCE_REMOVE
 
     pending = GLib.idle_add(update)
@@ -41,7 +84,17 @@ def header_bars(node, depth=0):
     return [bar for child in geometry.children(node) for bar in header_bars(child, depth + 1)]
 
 
+def tick():
+    """The 200 ms timer: the only place that ends its own source, so a stop never orphans it."""
+    if report():
+        return GLib.SOURCE_CONTINUE
+    relay["timer"] = 0
+    stop()  # the reader went away; watch() starts again when it is back
+    return GLib.SOURCE_REMOVE
+
+
 def report():
+    """Send the Office windows' geometry to the Shell; False when the Shell no longer has a reader."""
     started = GLib.get_monotonic_time()
     try:
         data = []
@@ -73,17 +126,17 @@ def report():
             GLib.Variant("(s)", (json.dumps({"at": started, "windows": data}),)),
             None, Gio.DBusCallFlags.NONE, 250, None,
         )
-    except GLib.Error:
-        pass
-    return GLib.SOURCE_CONTINUE
+    except GLib.Error as error:
+        if error.matches(Gio.dbus_error_quark(), Gio.DBusError.UNKNOWN_METHOD) or \
+                error.matches(Gio.dbus_error_quark(), Gio.DBusError.UNKNOWN_OBJECT):
+            return False
+    return True
 
 
 if __name__ == "__main__":
     if not (os.environ.get("NORVI_OFFICE_TEST_DIR") or os.environ.get("NORVI_OFFICE_SESSION_DIR")):
         sys.exit("Run the isolated native header harness.")
     Atspi.set_timeout(100, 100)
-    listener = Atspi.EventListener.new(layout_changed)
-    for event in ("object:bounds-changed", "object:children-changed", "object:state-changed:showing"):
-        listener.register(event)
-    GLib.timeout_add(200, report)
+    watch()
+    GLib.timeout_add_seconds(10, watch)
     GLib.MainLoop().run()
