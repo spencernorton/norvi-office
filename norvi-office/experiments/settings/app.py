@@ -250,7 +250,9 @@ class SettingsWindow(Adw.ApplicationWindow):
         return builder(setting) if builder else None
 
     def subtitle(self, setting, note=""):
-        return " · ".join(part for part in (note or setting.subtitle, RESTART_NOTE if setting.restart else "") if part)
+        scope = f"For {setting.scope}" if setting.scope else ""
+        return " · ".join(part for part in (note or setting.subtitle, scope, RESTART_NOTE if setting.restart else "")
+                          if part)
 
     def read(self, setting):
         try:
@@ -298,7 +300,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         value = self.read(setting)
         row = Adw.SpinRow.new_with_range(setting.lo, setting.hi, setting.step)
         row.set_title(setting.label)
-        row.set_subtitle(self.subtitle(setting) or setting.unit)
+        row.set_subtitle(" · ".join(part for part in (setting.unit, self.subtitle(setting)) if part))
         row.set_digits(setting.digits)
         self.readable(row, value is not None)
         if value is not None:
@@ -695,6 +697,12 @@ class SettingsWindow(Adw.ApplicationWindow):
 
 
 class App(Adw.Application):
+    def office_gone(self):
+        for window in self.get_windows():
+            window.destroy()
+        self.quit()
+        return False
+
     def __init__(self, args):
         # A preview runs on its own: as one application with the real window, either could open the other.
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE if args.values
@@ -726,6 +734,9 @@ class App(Adw.Application):
                 if not pipe:
                     raise OfficeUnavailable("no Office was started from the desktop")
                 office = Office(pipe)
+                # Settings belong to this Office: when it closes or restarts, the window goes too, and the
+                # gear opens a fresh one connected to the new Office.
+                office.on_gone(lambda: GLib.idle_add(self.office_gone))
             except OfficeUnavailable as error:
                 holder = Adw.ApplicationWindow(application=self, title="Office Settings")
                 dialog = Adw.AlertDialog(heading="Office is not running",

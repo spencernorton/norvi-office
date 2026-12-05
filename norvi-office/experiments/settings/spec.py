@@ -39,6 +39,7 @@ class Setting:
     unset: str = ""              # what an unset (void) value means, shown as the choice's first label
     unset_value: object = None   # or the option an unset value behaves as
     requires: str = ""           # key of a switch that must be on ("!key": off) for this setting to apply
+    scope: str = ""              # whom a setting reaches, when not every open document: "spreadsheets opened ..."
 
 
 @dataclass(frozen=True)
@@ -201,10 +202,8 @@ CATEGORIES = (
         )),
     )),
     Category("writer", "Writer", "x-office-document-symbolic", (
-        Group("Units and layout", (
+        Group("Units", (
             choice("writer_unit", "Units", WRITER + "/Layout/Other", "MeasureUnit", UNITS, unset="Automatic"),
-            number("writer_tab", "Default tab stops", WRITER + "/Layout/Other", "TabStop", 0.05, 5, step=0.05,
-                   digits=2, scale=2540, unit="inches"),
         )),
         Group("Formatting marks", (
             switch("mark_paragraph", "Paragraph ends", WRITER + "/Content/NonprintingCharacter", "ParagraphEnd"),
@@ -269,8 +268,7 @@ CATEGORIES = (
                    "ExpandReference"),
             switch("paste_warning", "Warn before pasting over cells", CALC + "/Input", "ReplaceCellsWarning"),
         )),
-        Group("New spreadsheets", (
-            number("sheet_count", "Sheets in a new spreadsheet", CALC + "/Defaults/Sheet", "SheetCount", 1, 64),
+        Group("Sheets", (
             text("sheet_prefix", "Name for new sheets", CALC + "/Defaults/Sheet", "SheetPrefix"),
         )),
         Group("Show", (
@@ -279,34 +277,21 @@ CATEGORIES = (
             switch("highlight_row_column", "Highlight the current row and column", CALC + "/Content/Display",
                    "ColumnRowHighlighting"),
             switch("show_formulas", "Formulas instead of results", CALC + "/Content/Display", "Formula"),
-            switch("show_zero", "Zero values", CALC + "/Content/Display", "ZeroValue"),
-            switch("show_comment_marks", "Comment markers", CALC + "/Content/Display", "NoteTag"),
             switch("value_highlighting", "Colour values by type", CALC + "/Content/Display", "ValueHighlighting",
                    "Numbers blue, formulas green, text black"),
-            switch("show_headers", "Row and column headers", CALC + "/Layout/Window", "ColumnRowHeader"),
-            switch("show_sheet_tabs", "Sheet tabs", CALC + "/Layout/Window", "SheetTab"),
-            switch("show_outline", "Outline symbols", CALC + "/Layout/Window", "OutlineSymbol"),
         )),
         Group("Formulas", (
             choice("formula_syntax", "Formula syntax", CALC + "/Formula/Syntax", "Grammar",
-                   ((0, "Calc A1"), (1, "Excel A1"), (2, "Excel R1C1")), unset_value=0),
-            switch("english_functions", "Use English function names", CALC + "/Formula/Syntax", "EnglishFunctionName"),
+                   ((0, "Calc A1"), (1, "Excel A1"), (2, "Excel R1C1")), unset_value=0,
+                   scope="spreadsheets opened from now on"),
+            switch("english_functions", "Use English function names", CALC + "/Formula/Syntax", "EnglishFunctionName",
+                   scope="spreadsheets opened from now on"),
             choice("recalc_excel", "Recalculate Excel files when opening", CALC + "/Formula/Load", "OOXMLRecalcMode",
                    ((0, "Always"), (1, "Never"), (2, "Ask"))),
             choice("recalc_odf", "Recalculate OpenDocument files when opening", CALC + "/Formula/Load",
                    "ODFRecalcMode", ((0, "Always"), (1, "Never"), (2, "Ask"))),
             switch("threads", "Use every processor core", CALC + "/Formula/Calculation",
                    "UseThreadedCalculationForFormulaGroups"),
-        )),
-        Group("Calculation", (
-            switch("case_sensitive", "Case-sensitive comparisons", CALC + "/Calculate/Other", "CaseSensitive"),
-            switch("precision_shown", "Calculate with values as shown", CALC + "/Calculate/Other", "Precision"),
-            switch("whole_cells", "Criteria must match whole cells", CALC + "/Calculate/Other", "SearchCriteria"),
-            switch("find_labels", "Find row and column labels automatically", CALC + "/Calculate/Other", "FindLabel"),
-            switch("iterations", "Allow circular references (iterations)", CALC + "/Calculate/IterativeReference",
-                   "Iteration"),
-            number("iteration_steps", "Iteration steps", CALC + "/Calculate/IterativeReference", "Steps", 1, 1000,
-                   requires="iterations"),
         )),
         Group("Printing", (
             switch("skip_empty_pages", "Skip empty pages", CALC + "/Print/Page", "EmptyPages", invert=True),
@@ -317,7 +302,8 @@ CATEGORIES = (
             choice("calc_keys", "Keyboard shortcuts", CALC + "/Compatibility/KeyBindings", "BaseGroup",
                    ((0, "Default"), (1, "OpenOffice.org legacy")), unset_value=0),
         )),
-    )),
+    ), "Each spreadsheet keeps its own calculation settings (iterations, precision, case, labels) and its "
+       "zero values, comment markers, headers, sheet tabs and outline symbols: change them in that spreadsheet."),
     Category("impress", "Impress & Draw", "x-office-presentation-symbolic", (
         Group("Presentations", (
             switch("start_template", "Start new presentations from a template", IMPRESS + "/Misc/NewDoc", "AutoPilot"),
@@ -354,7 +340,6 @@ CATEGORIES = (
     ), "Impress and Draw read these settings when Office starts, so changes apply after a restart.", restart=True),
     Category("language", "Language & Proofing", "preferences-desktop-locale-symbolic", (
         Group("Languages", (
-            choice("document_language", "Document language", LINGU + "/General", "DefaultLocale", LANGUAGES),
             choice("formats", "Number and date formats", "/org.openoffice.Setup/L10N", "ooSetupSystemLocale",
                    LANGUAGES, restart=True),
             switch("decimal_key", "Decimal key types the format's separator", "/org.openoffice.Setup/L10N",
@@ -500,9 +485,7 @@ OPEN_WINDOWS = {
     "mark_hidden": "ShowHiddenCharacters", "mark_bookmarks": "ShowBookmarks", "show_images": "ShowGraphics",
     "show_comments": "ShowAnnotations", "show_field_codes": "ShowFieldCommands",
     "show_tooltips": "ShowInlineTooltips", "show_outline_buttons": "ShowOutlineContentVisibilityButton",
-    "show_formulas": "ShowFormulas", "show_zero": "ShowZeroValues", "show_comment_marks": "ShowNotes",
-    "value_highlighting": "IsValueHighlightingEnabled", "show_headers": "HasColumnRowHeaders",
-    "show_sheet_tabs": "HasSheetTabs", "show_outline": "IsOutlineSymbolsSet",
+    "show_formulas": "ShowFormulas", "value_highlighting": "IsValueHighlightingEnabled",
 }
 
 

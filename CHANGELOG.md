@@ -5,14 +5,15 @@
 - **The settings gear opens Office Settings.** A settings window in the style of
   the desktop's own: eleven sections in a sidebar (General, Appearance, Saving &
   Files, Writer, Calc, Impress & Draw, Language & Proofing, Privacy & Security,
-  Printing & PDF, Agents, Advanced) and 188 settings in plain language, with
+  Printing & PDF, Agents, Advanced) and 174 settings in plain language, with
   search across all of them. Each one changes the setting LibreOffice itself
   uses, so nothing is lost by using it instead of the Options dialog, which
   stays one click away in Advanced.
 - **Changes show at once.** Formatting marks and what Writer and Calc show also
   change in documents already open. Impress and Draw read their settings when
   Office starts, and their section says so. Settings that need a restart say
-  that too.
+  that too. Settings that each document keeps for itself, such as Calc's
+  calculation options, stay with the document.
 - **Agents in one place.** The Agents section shows the access switch, agent
   scripts, every open document's access, and which agents are set up on this
   computer, with a button to set up another. Turning access down applies at

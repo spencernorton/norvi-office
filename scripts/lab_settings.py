@@ -246,6 +246,7 @@ def main():
 
     def idle_restart():
         record = json.loads((lab.STATE / "running.json").read_text())
+        open_settings("general")  # left open: it must close when its Office restarts
         frames = desktop.getFrames()
         for index in reversed(range(frames.getCount())):
             frames.getByIndex(index).close(True)
@@ -259,7 +260,9 @@ def main():
         lab.launch("writer")
         after = json.loads((lab.STATE / "running.json").read_text())
         note("launch with an update waiting", restarted=after["office_group"] != record["office_group"],
-             refreshed=json.loads(ready.read_text())["presentation_revision"] != "an older presentation")
+             refreshed=json.loads(ready.read_text())["presentation_revision"] != "an older presentation",
+             settings_closed_with_old_office=lab.wait(lambda: settings_window() is None, "Office Settings "
+                                                      "stayed open on the old Office", 15))
         lab.capture("settings-relaunched")
     step("idle restart", idle_restart)
 

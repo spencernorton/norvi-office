@@ -6,7 +6,9 @@ Options dialog would make, takes effect where Office applies it live, and is kep
 import threading
 
 import uno
+import unohelper
 from com.sun.star.beans import PropertyValue
+from com.sun.star.lang import XEventListener
 
 import spec
 
@@ -31,6 +33,16 @@ def pv(name, value):
     return item
 
 
+class Gone(unohelper.Base, XEventListener):
+    def __init__(self, callback):
+        self.callback = callback
+
+    def disposing(self, _event):
+        callback, self.callback = self.callback, None
+        if callback:
+            callback()
+
+
 class Office:
     def __init__(self, pipe):
         local = uno.getComponentContext()
@@ -44,6 +56,15 @@ class Office:
         self.desktop = manager.createInstanceWithContext("com.sun.star.frame.Desktop", self.ctx)
         self.helper = manager.createInstanceWithContext("com.sun.star.frame.DispatchHelper", self.ctx)
         self.lock = threading.Lock()
+
+    def on_gone(self, callback):
+        """Call back, on a bridge thread, when the connection to this Office ends: Office closed, restarted
+        or failed."""
+        local = uno.getComponentContext()
+        factory = local.ServiceManager.createInstanceWithContext("com.sun.star.bridge.BridgeFactory", local)
+        self.gone = Gone(callback)
+        for bridge in factory.getExistingBridges():
+            bridge.addEventListener(self.gone)
 
     def node(self, path, update=False):
         service = "com.sun.star.configuration.ConfigurationUpdateAccess" if update else \

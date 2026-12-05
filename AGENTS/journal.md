@@ -19,6 +19,13 @@
   open window keeps its own view options, so display settings are also set
   through the window's view settings (`spec.OPEN_WINDOWS`). Impress and Draw
   never reload (`SdOptionsItem::Notify` is empty): their page says so.
+- Settings LibreOffice keeps in each document are not offered: Calc's
+  calculation options, sheet count and per-sheet display (zero values,
+  comment markers, headers, sheet tabs, outline symbols), Writer's default tab
+  stop and the document language. The Options dialog writes them into the
+  current document (`scmod.cxx`, `appopt.cxx`), and the design pack's default
+  templates (`defaults/writer.ott`, `calc.ots`) set them for new ones, so a
+  switch for all of Office could not keep its promise.
 - The window is opaque. The owner's desktop stylesheet makes windows glass and
   the blur covers only the wallpaper, so a settings window over a document
   showed its text under every row (lab capture).

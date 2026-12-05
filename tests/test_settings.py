@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -69,6 +70,19 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(options["change_insert"][9], "Background colour")
         self.assertEqual(options["pdf_version"][0], "Default (PDF 1.7)")
         self.assertEqual(options["macro_security"], {3: "Very high", 2: "High", 1: "Medium", 0: "Low"})
+
+    def test_settings_each_document_keeps_are_left_to_the_document(self):
+        """LibreOffice keeps these in each document, and Norvi's default templates set them too (defaults/
+        writer.ott, calc.ots), so a switch for all of Office could not keep its promise: they are not offered."""
+        keys = {setting.key for _c, _g, setting in spec.settings()}
+        for key in ("writer_tab", "document_language", "case_sensitive", "precision_shown", "whole_cells",
+                    "find_labels", "iterations", "iteration_steps", "sheet_count", "show_zero", "show_comment_marks",
+                    "show_headers", "show_sheet_tabs", "show_outline"):
+            self.assertNotIn(key, keys)
+        calc = next(category for category in spec.CATEGORIES if category.key == "calc")
+        self.assertIn("Each spreadsheet keeps its own", calc.description)
+        scopes = {setting.key: setting.scope for _c, _g, setting in spec.settings()}
+        self.assertEqual(scopes["formula_syntax"], "spreadsheets opened from now on")
 
     def test_search_ranks_labels_first_and_ignores_section_names_when_better_matches_exist(self):
         labels = [setting.label for _c, _g, setting in spec.search("pdf")]
@@ -413,7 +427,7 @@ class RealOfficeTests(unittest.TestCase):
                     self.assertTrue(setting.unset or setting.unset_value is not None)
 
     def test_changes_are_stored_with_the_declared_types(self):
-        cases = {"tips": False, "recent": 12.0, "writer_tab": 0.75 * 2540, "middle_button": 1,
+        cases = {"tips": False, "recent": 12.0, "completion_min": 10.0, "middle_button": 1,
                  "pdf_dpi": 150, "sheet_prefix": "Tab", "writer_format": "MS Word 2007 XML",
                  "highlight_export": True, "work_folder": "file:///tmp"}
         settings = {setting.key: setting for _c, _g, setting in spec.settings()}
@@ -433,7 +447,7 @@ class RealOfficeTests(unittest.TestCase):
         hidden = PropertyValue()
         hidden.Name, hidden.Value = "Hidden", True
         settings = {setting.key: setting for _c, _g, setting in spec.settings()}
-        for factory, key in (("swriter", "mark_space"), ("scalc", "show_zero")):
+        for factory, key in (("swriter", "mark_space"), ("scalc", "show_formulas")):
             with self.subTest(key):
                 document = self.office.desktop.loadComponentFromURL(f"private:factory/{factory}", "_blank", 0,
                                                                    (hidden,))
@@ -453,6 +467,43 @@ class RealOfficeTests(unittest.TestCase):
         self.assertFalse(self.office.tidy())
         self.office.set_tidy(True)
         self.assertTrue(self.office.tidy())
+
+
+@unittest.skipUnless(shutil.which("soffice") and importlib.util.find_spec("uno") and not os.environ.get("NORVI_SKIP_LO"),
+                     "LibreOffice and its Python bridge required")
+class OfficeGoneTests(unittest.TestCase):
+    def test_settings_hear_when_their_office_closes(self):
+        """Office Settings closes with its Office, so the gear never shows a window with a dead connection."""
+        with tempfile.TemporaryDirectory() as temporary:
+            pipe = f"norvi_settings_gone_{os.getpid()}"
+            env = {key: value for key, value in os.environ.items() if key not in ("SAL_USE_VCLPLUGIN", "GDK_BACKEND")}
+            process = subprocess.Popen(["soffice", "--headless", "--norestore", "--nologo",
+                                        "-env:UserInstallation=" + Path(temporary, "profile").as_uri(),
+                                        f"--accept=pipe,name={pipe};urp;"], env=env, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                office_module = load("settings_office_gone", SETTINGS / "office.py")
+                until = time.monotonic() + 120
+                while True:
+                    try:
+                        office = office_module.Office(pipe)
+                        break
+                    except office_module.OfficeUnavailable:
+                        self.assertLess(time.monotonic(), until, "Office did not start")
+                        time.sleep(0.25)
+                gone = threading.Event()
+                office.on_gone(gone.set)
+                try:
+                    office.desktop.terminate()
+                except Exception:
+                    pass
+                self.assertTrue(gone.wait(30), "no notice when Office closed")
+            finally:
+                try:
+                    process.wait(30)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, 9)
+                    process.wait(10)
 
 
 if __name__ == "__main__":
