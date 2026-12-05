@@ -1,5 +1,25 @@
 # Journal
 
+## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
+- Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at
+  60 or 120 Hz through the lab's test driver and counts the sizes Office presents. At 4K and 120 Hz
+  (the owner's panels) the shipped build showed 26 sizes during a 1.8 s drag, against stock LibreOffice's 35.
+- `perf` on Office's main thread (sudo: perf is root-only on Ubuntu): 42% pixman and 29% kernel, mostly
+  full-window fills (GTK's clear at the start of each frame, the ribbon's tab control painted twice per
+  resize step, Writer's fresh pre-render surface) and page faults on new buffers. That is LibreOffice
+  painting 4K in software, the same with or without Norvi; the CSS glow gradients cost about 6% CPU and
+  no frames, so they stay.
+- Norvi's part: `chrome_draw`, on every frame, measured the geometry, reported it to the Shell with a
+  synchronous call, and wrote `geometry-<window>.json` with `g_file_set_contents`, which flushes before
+  renaming. On the owner's encrypted root that write takes 9.4 ms median and 19 ms at worst, more than a
+  120 Hz frame. Nothing reads the receipts, and the Shell's reader (wayland-glass) is not enabled.
+  Opaque windows now report from the 350 ms timer, asynchronously, one at a time, pausing 30 s when the
+  Shell answers that nothing is there; receipts are written only in the isolated harness, unflushed.
+  The relay registers its AT-SPI listeners and poll only while the Shell exports `OfficeGeometry`.
+- After the fix the lab drag shows 32 to 35 sizes, as stock LibreOffice does, with no Shell calls or
+  receipts. The lab missed the flush cost: its state folder lives on tmpfs. Measure disk costs on the
+  real filesystem.
+
 ## 2026-12-05 — 1.7.0: Office Settings
 - Spencer chose Design 2 (a Helios-style settings window) and asked for more
   options than the six-tab demo, then confirmed the sidebar. Office Settings is

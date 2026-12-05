@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.7.1 — Smoother window resizing
+
+- **Resizing no longer waits on the disk.** While a Writer or Calc window
+  resized, the header rewrote a diagnostics file on every frame, and each safe
+  write flushed the disk: about 10 ms on an encrypted drive, more than a whole
+  frame at 120 Hz. On the desktop it now writes none, and it reports the
+  window's size from its timer, without waiting for an answer, instead of on
+  every frame.
+- **Nothing listens for layout changes unless something reads them.** The
+  geometry relay for the experimental compositor glass stays idle until that
+  experiment is switched on. Before, it asked every application to report each
+  widget that moved, which during a resize is every widget.
+- In the lab, at 4K and 120 Hz, Office now follows a resize as closely as stock
+  LibreOffice does. What remains is LibreOffice drawing a 4K window in software.
+
 ## 1.7.0 — Office Settings
 
 - **The settings gear opens Office Settings.** A settings window in the style of
