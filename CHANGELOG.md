@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.7.0 — Office Settings
+
+- **The settings gear opens Office Settings.** A settings window in the style of
+  the desktop's own: eleven sections in a sidebar (General, Appearance, Saving &
+  Files, Writer, Calc, Impress & Draw, Language & Proofing, Privacy & Security,
+  Printing & PDF, Agents, Advanced) and 188 settings in plain language, with
+  search across all of them. Each one changes the setting LibreOffice itself
+  uses, so nothing is lost by using it instead of the Options dialog, which
+  stays one click away in Advanced.
+- **Changes show at once.** Formatting marks and what Writer and Calc show also
+  change in documents already open. Impress and Draw read their settings when
+  Office starts, and their section says so. Settings that need a restart say
+  that too.
+- **Agents in one place.** The Agents section shows the access switch, agent
+  scripts, every open document's access, and which agents are set up on this
+  computer, with a button to set up another. Turning access down applies at
+  once; turning it up still asks in Office first.
+- **A shorter Options dialog.** LibreOffice's options hide 19 pages that do not
+  apply here: Basic IDE, VBA, Writer/Web, Base, Internet and the Asian layout
+  pages. A switch in Office Settings brings them back.
+- **Updates no longer wait for a restart.** Office can keep running with no
+  window open, and an update then waited until it was restarted. Opening Office
+  now closes such an idle copy first when an update is waiting. An Office with
+  anything open is never closed.
+
 ## 1.6.1 — Standard window buttons and the desktop's settings gear
 
 - **Window buttons look like every other app's.** Minimise, maximise and close
