@@ -96,7 +96,9 @@ window.csd > grid > grid {
 }
 
 headerbar.norvi-office-header .title { font-size: 10.5pt; font-weight: 600; color: @ink; }
-headerbar.norvi-office-header button {
+/* The header's own buttons. The window buttons are left to the desktop theme, so minimise, maximise and
+ * close look and behave as in every other app. */
+headerbar.norvi-office-header button:not(.titlebutton) {
   min-width: 30px;
   min-height: 30px;
   padding: 0;
@@ -109,31 +111,10 @@ headerbar.norvi-office-header button {
   -gtk-icon-shadow: none;
   color: @ink;
 }
-headerbar.norvi-office-header button:hover { background-color: @hover; }
-headerbar.norvi-office-header button:active,
-headerbar.norvi-office-header button:checked { background-color: @pressed; }
-headerbar.norvi-office-header button:disabled { opacity: 0.26; }
-headerbar.norvi-office-header button.titlebutton {
-  min-width: 34px;
-  margin: 0 1px;
-  background-repeat: no-repeat;
-  background-position: center;
-  background-size: 16px 16px;
-}
-/* Thin window glyphs, the same weight as the header's line icons. */
-headerbar.norvi-office-header button.titlebutton image { opacity: 0; }
-headerbar.norvi-office-header button.titlebutton.minimize { background-image: -gtk-scaled(url("window-minimize.svg"), url("window-minimize-2x.svg")); }
-headerbar.norvi-office-header button.titlebutton.maximize { background-image: -gtk-scaled(url("window-maximize.svg"), url("window-maximize-2x.svg")); }
-window.maximized headerbar.norvi-office-header button.titlebutton.maximize { background-image: -gtk-scaled(url("window-restore.svg"), url("window-restore-2x.svg")); }
-headerbar.norvi-office-header button.titlebutton.close { background-image: -gtk-scaled(url("window-close.svg"), url("window-close-2x.svg")); }
-headerbar.norvi-office-header button.titlebutton.close:hover { background-color: #c0392f; }
-headerbar.norvi-office-header separator.titlebutton {
-  opacity: 1;
-  min-width: 1px;
-  margin: 13px 7px 13px 5px;
-  background-color: rgba(255, 255, 255, 0.13);
-}
-
+headerbar.norvi-office-header button:not(.titlebutton):hover { background-color: @hover; }
+headerbar.norvi-office-header button:not(.titlebutton):active,
+headerbar.norvi-office-header button:not(.titlebutton):checked { background-color: @pressed; }
+headerbar.norvi-office-header button:not(.titlebutton):disabled { opacity: 0.26; }
 /* Classic menu bar (Base, Math and the Start Center) */
 menubar {
   padding: 0 4px;

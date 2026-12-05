@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.1 — Standard window buttons and the desktop's settings gear
+
+- **Window buttons look like every other app's.** Minimise, maximise and close
+  are now drawn by the desktop theme (Yaru on Ubuntu). They are round and grey
+  in the active window and plain glyphs in an inactive one, exactly as in other
+  GTK and libadwaita apps. The custom thin glyphs, the red close hover and the
+  divider before them are gone.
+- **Settings uses the desktop's gear.** The header's Settings button shows the
+  icon theme's gear, the same one Helios shows, instead of a hand-drawn one.
+
 ## 1.6.0 — Native style buttons and a finished Extensions tab
 
 - **Writer's styles are ribbon buttons.** The fixed preview box that scrolled at

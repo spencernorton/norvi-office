@@ -1073,7 +1073,9 @@ static gboolean child_added(GSignalInvocationHint *hint, guint count,
     gint scale = gtk_widget_get_scale_factor(GTK_WIDGET(window));
     for (guint i = 0; i < G_N_ELEMENTS(commands); i++) {
         GtkWidget *button = gtk_button_new_from_icon_name(icons[i], GTK_ICON_SIZE_BUTTON);
-        GtkWidget *image = study && i < G_N_ELEMENTS(study_paths) ? study_icon(i, scale) : NULL;
+        /* Settings keeps the theme's gear (emblem-system-symbolic), the one Helios shows. */
+        GtkWidget *image = study && i < G_N_ELEMENTS(study_paths) && g_strcmp0(commands[i], "settings") != 0 ?
+            study_icon(i, scale) : NULL;
         if (image)
             gtk_button_set_image(GTK_BUTTON(button), image);
         header->buttons[i] = button;
