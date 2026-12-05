@@ -1,5 +1,22 @@
 # Journal
 
+## 2026-12-05 — 1.6.1: theme window buttons and the Helios gear
+- Spencer asked for the Settings icon Helios uses, and for the window buttons
+  "same as everything else". Helios 0.128.0 builds its settings button from the
+  icon theme's `emblem-system-symbolic`. The header's Settings button now takes
+  that icon, while the other header buttons keep their drawn study icons.
+- The header already used GTK's own title buttons (`show_close_button`).
+  `office.css` had replaced their images with thin SVG glyphs, made close
+  hover red and shown the title-button divider. Those rules and the eight SVGs
+  are gone, and the header's button rule now skips `.titlebutton`, so the theme
+  draws them. Checked in the lab beside a libadwaita window built like Helios's
+  header and a GTK 3 window, under the same Yaru dark theme. Unfocused, the
+  buttons match the GTK 3 window's plain glyphs; focused, they show the same
+  round grey buttons as libadwaita.
+- The wider theme buttons move the gear left: it is at x 1288 in a maximised
+  1440 px window, where it used to be at 1271. Lab scenes that click it need
+  the new position.
+
 ## 2026-12-04 — The live style check stops its Office when it fails
 - A failed run of `scripts/qualify_ribbon_commands.py` killed only the `soffice`
   wrapper, so a hung headless `soffice.bin` kept running. The check now stops
