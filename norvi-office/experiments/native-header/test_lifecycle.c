@@ -437,6 +437,25 @@ static void accent_follows_desktop_setting(void) {
     g_free(folder);
 }
 
+/* A resize paints a frame per step: an opaque window must not measure or report its geometry while
+ * drawing (each report wrote a receipt and asked the Shell, ~10 ms a frame on the desktop). */
+static void opaque_draw_does_no_geometry_work(void) {
+    GtkWidget *window;
+    Header *header = fixture(&window);
+    gboolean saved = native_desktop;
+    native_desktop = TRUE;
+    guint before = state_hits;
+    close_on_states = TRUE;
+    g_assert_false(client_glass);
+    g_assert_false(chrome_draw(window, NULL, header));
+    g_assert_cmpuint(state_hits, ==, before);
+    g_assert_false(header->reporting);
+    close_on_states = FALSE;
+    native_desktop = saved;
+    gtk_widget_destroy(window);
+    g_object_unref(window);
+}
+
 int main(int argc, char **argv) {
     g_test_init(&argc, &argv, NULL);
     /* Missing display is a failed native check, never a successful skip. */
@@ -454,5 +473,6 @@ int main(int argc, char **argv) {
     g_test_add_func("/native-header/lifecycle/menu-toggle-state-destroy", menu_toggle_state_closes_owner);
     g_test_add_func("/native-header/lifecycle/menu-anchor-notify-destroy", menu_anchor_notification_closes_owner);
     g_test_add_func("/native-header/lifecycle/accent-follows-setting", accent_follows_desktop_setting);
+    g_test_add_func("/native-header/lifecycle/opaque-draw-no-geometry", opaque_draw_does_no_geometry_work);
     return g_test_run();
 }

@@ -455,6 +455,9 @@ def launch(app, files):
                         os.kill(previous[role], signal.SIGTERM)
                 except (KeyError, FileNotFoundError, ProcessLookupError):
                     pass
+        # Geometry receipts from earlier header builds: diagnostics nothing reads, one per window ever opened.
+        for receipt in root.glob("geometry-*.json"):
+            receipt.unlink(missing_ok=True)
         with (root / "office.log").open("w") as log:
             office = subprocess.Popen(command(app, files, profile, pipe), env=env, cwd=root,
                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

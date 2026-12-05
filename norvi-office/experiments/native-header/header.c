@@ -24,7 +24,7 @@ typedef struct {
     gchar *reported_title;
     gint geometry[5];
     gint64 reported_at;
-    gboolean geometry_ack;
+    gboolean geometry_ack, reporting;
     GdkFrameClock *clock;
     gulong frame_handler;
     gint64 complete_frame, receipt_at;
@@ -479,7 +479,9 @@ static gboolean native_geometry(Header *header, gint geometry[5]) {
 
 static void geometry_receipt(Header *header, const gint measured[5], gboolean changed) {
     g_auto(HeaderCall) call = header_call(header);
-    if (!header_call_live(&call))
+    /* Diagnostics for the isolated harness. On the desktop nothing reads them, and writing one on the
+     * main thread for each change put file I/O in every frame of a window resize. */
+    if (!header_call_live(&call) || native_desktop)
         return;
     /* The opaque installed path needs initial/changed diagnostics only. */
     if (!client_glass && !changed)
@@ -507,11 +509,55 @@ static void geometry_receipt(Header *header, const gint measured[5], gboolean ch
         header->glass_results[0], header->glass_results[1], header->glass_results[2],
         header->glass_results[3], header->glass_results[4], header->glass_results[5],
         header->glass_results[6], header->glass_results[7]);
-    g_file_set_contents(path, receipt, -1, NULL);
+    g_file_set_contents_full(path, receipt, -1, G_FILE_SET_CONTENTS_NONE, 0600, NULL);
     g_free(receipt);
     g_free(path);
     g_free(name);
     header->receipt_at = now;
+}
+
+/* The Shell side of the glass experiment reads these reports. It is off unless someone enables it; then
+ * the Shell answers that nothing is there, and reports pause rather than cost each window a round trip. */
+static gint64 geometry_retry_at;
+
+typedef struct { Header *header; gint measured[5]; gchar *title; gint64 at; } GeometryReport;
+
+static gboolean no_reader(const GError *error) {
+    return error && (g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_OBJECT) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_INTERFACE) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER));
+}
+
+static void geometry_reported(GObject *source, GAsyncResult *result, gpointer data) {
+    GeometryReport *report = data;
+    g_autoptr(GError) error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    gboolean acknowledged = FALSE;
+    if (reply)
+        g_variant_get(reply, "(b)", &acknowledged);
+    g_clear_pointer(&reply, g_variant_unref);
+    if (no_reader(error))
+        geometry_retry_at = g_get_monotonic_time() + 30 * G_USEC_PER_SEC;
+    Header *header = report->header;
+    header->reporting = FALSE;
+    if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+        g_auto(HeaderCall) call = header_call(header);
+        if (header_call_live(&call)) {
+            gboolean changed = memcmp(report->measured, header->geometry, sizeof(report->measured)) != 0 ||
+                g_strcmp0(report->title, header->reported_title) != 0 || acknowledged != header->geometry_ack;
+            header->geometry_ack = acknowledged;
+            memcpy(header->geometry, report->measured, sizeof(report->measured));
+            g_free(header->reported_title);
+            header->reported_title = g_strdup(report->title);
+            header->reported_at = report->at;
+            geometry_receipt(header, report->measured, changed);
+        }
+    }
+    header_unref(header);
+    g_free(report->title);
+    g_free(report);
 }
 
 static gboolean report_native_geometry(Header *header, const gint *current) {
@@ -538,6 +584,24 @@ static gboolean report_native_geometry(Header *header, const gint *current) {
     if (now - header->reported_at < 250000 &&
             !changed)
         return header->geometry_ack;
+    if (!client_glass) {
+        /* Opaque windows need no answer before painting: never wait for the Shell on the main thread. */
+        if (header->reporting || now < geometry_retry_at)
+            return header->geometry_ack;
+        GeometryReport *report = g_new0(GeometryReport, 1);
+        report->header = header_ref(header);
+        memcpy(report->measured, measured, sizeof(measured));
+        report->title = g_strdup(title);
+        report->at = now;
+        header->reporting = TRUE;
+        g_dbus_connection_call(header->bus, "org.gnome.Shell", "/dev/norvi/OfficeGeometry",
+            "dev.norvi.OfficeGeometry", "ReportNative",
+            g_variant_new("(tsiiiii)", handle, title, measured[0], measured[1], measured[2], measured[3],
+                measured[4]),
+            G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, header->cancel, geometry_reported,
+            report);
+        return header->geometry_ack;
+    }
     GVariant *reply = g_dbus_connection_call_sync(header->bus, "org.gnome.Shell",
         "/dev/norvi/OfficeGeometry", "dev.norvi.OfficeGeometry",
         client_glass ? "ReportClientGlass" : "ReportNative",
@@ -622,6 +686,10 @@ static gboolean glass_appearance(GtkWidget *widget) {
 
 static gboolean chrome_draw(GtkWidget *widget, cairo_t *context, gpointer data) {
     Header *header = data;
+    /* Opaque windows report their geometry from the refresh timer instead: measuring and reporting here
+     * ran on every frame, and a resize paints one per step. */
+    if (!client_glass)
+        return FALSE;
     g_auto(HeaderCall) call = header_call(header);
     if (!native_desktop || !header_call_live(&call))
         return FALSE;
