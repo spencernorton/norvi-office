@@ -640,6 +640,30 @@ class InstallTests(unittest.TestCase):
             self.module.install("helios", apply=True)
         self.assertEqual(selection.read_bytes(), before)
 
+    def test_the_check_reads_the_selection_as_it_will_be_written(self):
+        """Helios reads at most 16 KiB of its selection: one just under that, as written, is refused once
+        norvi-office is added, though the same selection without indentation would fit."""
+        try:
+            from helios.backend.estate_config import load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        claude = self.claude_code()
+        selection = {"version": 2, "source": str(claude), "servers": {}}
+        while len(self.module.settings_bytes(selection)) < 16 * 1024 - 20:
+            selection["servers"][f"s{len(selection['servers']):04d}"] = []
+        definitions = {name: {"command": "/bin/true"} for name in selection["servers"]}
+        self.claude_code(definitions)
+        path = self.home / ".helios/estate-mcp.json"
+        path.parent.mkdir()
+        path.write_bytes(self.module.settings_bytes(selection))
+        self.assertEqual(len(load_selected(path)), len(definitions), "Helios loads it now")
+        self.assertLess(len(json.dumps(dict(selection, servers={**selection["servers"], "norvi-office": []}))),
+                        16 * 1024, "it would fit without indentation")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(SystemExit, "Helios would not load its tools.*left unchanged"):
+            self.module.install("helios", apply=True)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_claude_code_is_not_changed_for_a_selection_helios_would_refuse(self):
         """Registering with Claude Code first is checked as staged: here the entry would take Claude Code's
         settings past the size Helios reads, and Helios would then load none of its tools."""

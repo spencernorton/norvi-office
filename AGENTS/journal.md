@@ -32,6 +32,9 @@
   near Helios's 4 MiB read limit could otherwise tip over and cost every tool); and the Helios row now
   asks Helios's loader, so a selection Helios refuses for any reason shows as not set up. Helios's
   `read_json` reports an oversized file as "unreadable or invalid": its EstateConfigError is a ValueError.
+- A third pass: the check wrote the trial selection as compact JSON but the install writes it indented,
+  and Helios reads at most 16 KiB of it, so a selection near that size could pass and then be refused.
+  Both now use `settings_bytes`; a boundary test fails on the old check.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

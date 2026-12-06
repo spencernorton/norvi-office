@@ -318,6 +318,11 @@ def read_settings(path):
     return data
 
 
+def settings_bytes(data):
+    """A settings file's contents as written, so a check reads the same bytes as the program will."""
+    return (json.dumps(data, indent=2) + "\n").encode()
+
+
 def replace_file(path, data, mode):
     """Write a file in one step through a new private file beside it. Whatever is at the path now, a link
     included, is replaced rather than written through."""
@@ -342,8 +347,7 @@ def write_settings(path, data):
     original = path.read_bytes() if path.exists() else None
     if original is not None:
         replace_file(path.with_name(path.name + ".bak-norvi-office"), original, 0o600)
-    replace_file(path, (json.dumps(data, indent=2) + "\n").encode(),
-                 stat.S_IMODE(path.stat().st_mode) if original is not None else 0o600)
+    replace_file(path, settings_bytes(data), stat.S_IMODE(path.stat().st_mode) if original is not None else 0o600)
 
 
 def add_server(path, section, entry, apply):
@@ -389,10 +393,10 @@ def helios_refusal(selection, source=None):
         return None
     with tempfile.TemporaryDirectory() as folder:  # private to the owner, and gone afterwards
         trial = dict(selection)
-        if source is not None:
-            (Path(folder) / "source.json").write_text(json.dumps(source, indent=2))
+        if source is not None:  # differs from the final selection only in this path
+            (Path(folder) / "source.json").write_bytes(settings_bytes(source))
             trial["source"] = str(Path(folder) / "source.json")
-        (Path(folder) / "estate-mcp.json").write_text(json.dumps(trial))
+        (Path(folder) / "estate-mcp.json").write_bytes(settings_bytes(trial))  # the bytes install writes
         try:
             load_selected(Path(folder) / "estate-mcp.json")
         except EstateConfigError as error:  # its messages name fields and reasons, never values
