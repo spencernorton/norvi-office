@@ -6,7 +6,8 @@
     norvi-office-mcp tools                list tools
     norvi-office-mcp call TOOL [JSON|-]   call one tool (for shell-only agents and scripts)
     norvi-office-mcp config CLIENT        print the config snippet for claude, codex, gemini, opencode, json
-    norvi-office-mcp install CLIENT       register with an agent (dry run; add --apply to write)
+    norvi-office-mcp install CLIENT       register with an agent: claude, codex, gemini, antigravity, opencode
+                                          or helios (dry run; add --apply to write)
 """
 import argparse
 import base64
@@ -14,10 +15,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -287,37 +291,134 @@ def snippet(client):
                                                        "args": command[1:]}}}, indent=2)
 
 
+INSTALL_CLIENTS = ("claude", "codex", "gemini", "antigravity", "opencode", "helios")
+ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+
+
+def config_home():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+
+
+def helios_state():
+    """Helios's state directory, found the way Helios finds it."""
+    return Path(os.environ.get("HELIOS_STATE_DIR", "").strip() or Path.home() / ".helios").expanduser()
+
+
+def read_settings(path):
+    """A JSON settings file as an object ({} when there is none). Anything else stops the install and leaves
+    the file as it was."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"{path} could not be read as JSON; left unchanged.") from error
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path} is not a JSON object; left unchanged.")
+    return data
+
+
+def write_settings(path, data):
+    """Replace a settings file in one step, keeping its permissions and a copy of the old one beside it.
+    These files often hold other servers' credentials: a new file and the copy are readable by the owner
+    only."""
+    path = path.resolve()
+    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backup = os.open(path.with_name(path.name + ".bak-norvi-office"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                         0o600)
+        with os.fdopen(backup, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(path.read_bytes())
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            stream.write(json.dumps(data, indent=2) + "\n")
+            os.fchmod(stream.fileno(), mode)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def add_server(path, section, entry, apply):
+    """Add norvi-office to one list of MCP servers in a JSON settings file and keep everything else in it.
+    The preview shows only the entry it adds, because the file's other servers may carry credentials."""
+    data = read_settings(path)
+    servers = data.setdefault(section, {})
+    if not isinstance(servers, dict):
+        raise SystemExit(f"{path} has no usable {section} list; left unchanged.")
+    if not apply:
+        return f"Would add to {section} in {path}:\n" + json.dumps({"norvi-office": entry}, indent=2)
+    servers["norvi-office"] = entry
+    write_settings(path, data)
+    return f"Registered in {path} (backup beside it)."
+
+
+def install_helios(command, apply):
+    """Add norvi-office to the tools Helios shares. Kimi and OpenRouter sessions take Helios's selection
+    of MCP servers; Muse keeps a list of its own, which gets an entry too. Helios reads each selected
+    server's definition from the selection's source (Claude Code's settings unless set otherwise), so the
+    source needs norvi-office first, and a definition Helios would refuse stops the install: one bad entry
+    would cost every agent there all of its shared tools."""
+    path = helios_state() / "estate-mcp.json"
+    claude = Path.home() / ".claude.json"
+    selection = read_settings(path) or {"version": 2, "source": str(claude), "servers": {}}
+    if (selection.get("version") != 2 or not isinstance(selection.get("servers"), dict)
+            or not isinstance(selection.get("source"), str) or not Path(selection["source"]).is_absolute()):
+        raise SystemExit(f"{path} is in a form this version does not know; left unchanged.")
+    source, steps = Path(selection["source"]), []
+    definition = read_settings(source).get("mcpServers", {}).get("norvi-office")
+    if definition is None and source == claude:
+        steps.append(install("claude", apply))
+        definition = (read_settings(source).get("mcpServers", {}).get("norvi-office") if apply else
+                      {"type": "stdio", "command": command[0], "args": command[1:]})
+    if definition is None:
+        raise SystemExit(f"Add norvi-office to {source} first: Helios shares the servers listed there.")
+    env = (definition.get("env") or {}) if isinstance(definition, dict) else None
+    if (not isinstance(definition, dict) or definition.get("type", "stdio") != "stdio"
+            or set(definition) - {"type", "command", "args", "env"} or not isinstance(env, dict)
+            or not all(isinstance(name, str) and ENV_NAME.fullmatch(name) for name in env)
+            or not Path(str(definition.get("command", ""))).is_absolute()):
+        raise SystemExit(f"Helios cannot share the norvi-office entry in {source}: it accepts only a local "
+                         "command with an absolute path. Left unchanged.")
+    muse = config_home() / "muse/settings.json"
+    if muse.exists():
+        steps.append(add_server(muse, "mcpServers", {"type": "stdio", "mode": "optional", "command": command[0],
+                                                     "args": command[1:]}, apply))
+    # Helios's own list last: it is what shows Helios as set up, so a failure before it leaves the step to redo.
+    if apply:
+        selection["servers"]["norvi-office"] = sorted(env)  # the names Helios lets through, as its setup pins them
+        write_settings(path, selection)
+        steps.append(f"Added to the tools Helios shares, in {path} (backup beside it).")
+    else:
+        steps.append(f"Would add norvi-office to the tools Helios shares, in {path}.")
+    return "\n".join(steps)
+
+
 def install(client, apply):
     command = server_command()
-    if client == "claude":
-        argv = ["claude", "mcp", "add", "--scope", "user", "norvi-office", "--", *command]
+    if client in ("claude", "codex"):
+        argv = [client, "mcp", "add", *(("--scope", "user") if client == "claude" else ()), "norvi-office", "--",
+                *command]
         if not apply:
             return "Would run: " + " ".join(argv)
         subprocess.run(argv, check=True)
-        return "Registered with Claude Code (user scope). New sessions, including Helios's, will see it."
-    if client == "codex":
-        argv = ["codex", "mcp", "add", "norvi-office", "--", *command]
-        if not apply:
-            return "Would run: " + " ".join(argv)
-        subprocess.run(argv, check=True)
-        return "Registered with Codex."
-    if client in ("gemini", "opencode"):
-        path = (Path.home() / ".gemini/settings.json") if client == "gemini" else \
-            (Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "opencode/opencode.json")
-        data = json.loads(path.read_text()) if path.exists() else {}
-        if client == "gemini":
-            data.setdefault("mcpServers", {})["norvi-office"] = {"command": command[0], "args": command[1:],
-                                                                 "timeout": 240000}
-        else:
-            data.setdefault("mcp", {})["norvi-office"] = {"type": "local", "command": command, "enabled": True}
-        if not apply:
-            return f"Would write {path}:\n" + json.dumps(data.get("mcpServers", data.get("mcp")), indent=2)
-        if path.exists():
-            shutil.copy2(path, path.with_name(path.name + ".bak-norvi-office"))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, indent=2) + "\n")
-        return f"Registered in {path} (backup beside it)."
-    raise SystemExit("Clients: claude, codex, gemini, opencode (or use config json for others).")
+        return ("Registered with Claude Code (user scope). New sessions, including Helios's, will see it."
+                if client == "claude" else "Registered with Codex.")
+    if client == "helios":
+        return install_helios(command, apply)
+    files = {"gemini": (Path.home() / ".gemini/settings.json", "mcpServers",
+                        {"command": command[0], "args": command[1:], "timeout": 240000}),
+             # Antigravity's agy, the Gemini that Helios runs, keeps its own list.
+             "antigravity": (Path.home() / ".gemini/config/mcp_config.json", "mcpServers",
+                             {"command": command[0], "args": command[1:]}),
+             "opencode": (config_home() / "opencode/opencode.json", "mcp",
+                          {"type": "local", "command": command, "enabled": True})}
+    if client in files:
+        return add_server(*files[client], apply)
+    raise SystemExit("Clients: " + ", ".join(INSTALL_CLIENTS) + " (or use config json for others).")
 
 
 def main(argv=None):
@@ -337,7 +438,7 @@ def main(argv=None):
     config = sub.add_parser("config")
     config.add_argument("client", choices=("claude", "codex", "gemini", "opencode", "json"))
     setup = sub.add_parser("install")
-    setup.add_argument("client", choices=("claude", "codex", "gemini", "opencode"))
+    setup.add_argument("client", choices=INSTALL_CLIENTS)
     setup.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     if args.command in (None, "serve"):

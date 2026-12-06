@@ -14,9 +14,18 @@ import sys
 HERE = Path(__file__).resolve().parent
 
 STATUS_LINE = re.compile(r"^[* ] (d\d+) (\w+) · (.*) · access (\S+)$")
-# Agent clients norvi-office-mcp can register, and where each keeps its MCP servers.
-CLIENTS = (("claude", "Claude Code", "Helios and terminal sessions"), ("codex", "Codex", "OpenAI's coding agent"),
-           ("gemini", "Gemini CLI", "Google's coding agent"), ("opencode", "opencode", "Any model provider"))
+# The page's agents: (row, name, where it runs).
+CLIENTS = (("helios", "Helios", "Kimi, Muse and OpenRouter sessions in Helios"),
+           ("claude", "Claude Code", "Helios and terminal sessions"), ("codex", "Codex", "OpenAI's coding agent"),
+           ("gemini", "Gemini", "Antigravity in Helios, or the Gemini CLI"),
+           ("opencode", "opencode", "Any model provider"))
+# The programs behind each row, as (norvi-office-mcp install client, how to find the program): a command on
+# PATH, or the place the program's own installer puts it. Gemini comes as Antigravity's agy, which Helios
+# runs, and as the Gemini CLI; each keeps its own list of MCP servers.
+PROGRAMS = {"helios": (("helios", ("helios",)),), "claude": (("claude", ("claude",)),),
+            "codex": (("codex", ("codex",)),),
+            "gemini": (("antigravity", ("agy", "~/.gemini/antigravity/bin/agy")), ("gemini", ("gemini",))),
+            "opencode": (("opencode", ("opencode", "~/.opencode/bin/opencode")),)}
 MODES = {"ask": "AgentModeAsk", "allow": "AgentModeAll", "off": "AgentModeOff"}
 LEVELS = {"edit": "Allow editing", "read": "Read only", "revoke": "Stop"}
 
@@ -52,35 +61,66 @@ def status(timeout=10):
             "scripts": "scripts allowed" in head, "documents": documents}
 
 
-def registered(client, home=None):
-    """Whether norvi-office is registered with a client, from the file the client itself keeps."""
+def listed(program, home=None):
+    """Whether norvi-office is in the MCP servers one program lists (by install client), read from the
+    file the program itself keeps."""
     home = Path(home or Path.home())
-    config = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+
+    def has(path, section):
+        return "norvi-office" in json.loads(path.read_text()).get(section, {})
     try:
-        if client == "claude":
-            return "norvi-office" in json.loads((home / ".claude.json").read_text()).get("mcpServers", {})
-        if client == "codex":
+        if program == "codex":
             return "[mcp_servers.norvi-office]" in (home / ".codex/config.toml").read_text()
-        if client == "gemini":
-            return "norvi-office" in json.loads((home / ".gemini/settings.json").read_text()).get("mcpServers", {})
-        if client == "opencode":
-            return "norvi-office" in json.loads((config / "opencode/opencode.json").read_text()).get("mcp", {})
-    except (OSError, ValueError, AttributeError):
+        if program == "helios":
+            # Helios's selection of shared tools, and Muse's own list where Muse is set up.
+            state = Path(os.environ.get("HELIOS_STATE_DIR", "").strip() or home / ".helios").expanduser()
+            muse = config / "muse/settings.json"
+            return has(state / "estate-mcp.json", "servers") and (not muse.exists() or has(muse, "mcpServers"))
+        path, section = {"claude": (home / ".claude.json", "mcpServers"),
+                         "gemini": (home / ".gemini/settings.json", "mcpServers"),
+                         "antigravity": (home / ".gemini/config/mcp_config.json", "mcpServers"),
+                         "opencode": (config / "opencode/opencode.json", "mcp")}[program]
+        return has(path, section)
+    except (OSError, ValueError, AttributeError, TypeError):
         return False
-    return False
 
 
-def installed(client):
-    return shutil.which(client) is not None
+def programs(client, home=None):
+    """The install clients of a row's programs that are installed here."""
+    home = Path(home or Path.home())
+    return [program for program, commands in PROGRAMS[client]
+            if any((home / command[2:]).is_file() if command.startswith("~/") else shutil.which(command)
+                   for command in commands)]
 
 
-def register(client):
-    """Register norvi-office with a client through the CLI that knows each client's format."""
-    result = subprocess.run([*mcp(), "install", client, "--apply"], capture_output=True, text=True, timeout=60)
-    if result.returncode:
-        raise RuntimeError((result.stderr or result.stdout).strip().splitlines()[-1] if
-                           (result.stderr or result.stdout).strip() else "registration failed")
-    return result.stdout.strip()
+def installed(client, home=None):
+    return bool(programs(client, home))
+
+
+def registered(client, home=None):
+    """Whether a row's agent has norvi-office: every installed program behind it lists it (any of them, when
+    none is installed here)."""
+    present = programs(client, home)
+    if present:
+        return all(listed(program, home) for program in present)
+    return any(listed(program, home) for program, _commands in PROGRAMS[client])
+
+
+def register(client, home=None):
+    """Register norvi-office with each installed program behind a row that does not list it yet, through
+    the CLI that knows each program's format."""
+    done = []
+    for program in programs(client, home) or [PROGRAMS[client][0][0]]:
+        if listed(program, home):
+            continue
+        result = subprocess.run([*mcp(), "install", program, "--apply"], capture_output=True, text=True,
+                                timeout=60)
+        output = (result.stderr or result.stdout).strip()
+        if result.returncode:
+            raise RuntimeError(output.splitlines()[-1] if output else "registration failed")
+        done.append(result.stdout.strip())
+    return "\n".join(done)
 
 
 def switch_position(status):

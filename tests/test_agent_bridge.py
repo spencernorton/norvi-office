@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -476,6 +478,131 @@ class NameTests(unittest.TestCase):
         self.assertIn(str(SERVER.resolve()), module.snippet("claude"))
         self.assertIn('"type": "local"', module.snippet("opencode"))
         self.assertIn("[mcp_servers.norvi-office]", module.snippet("codex"))
+
+
+class InstallTests(unittest.TestCase):
+    """norvi-office-mcp install: what it adds for each agent, what it keeps, and what its preview shows."""
+
+    def setUp(self):
+        self.module = load("agent_mcp_install", SERVER)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        environment = {name: value for name, value in os.environ.items()
+                       if name not in ("HELIOS_STATE_DIR", "XDG_CONFIG_HOME")}
+        patcher = patch.dict(os.environ, dict(environment, HOME=str(self.home)), clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, relative, data, mode=0o600):
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+        path.chmod(mode)
+        return path
+
+    def read(self, relative):
+        return json.loads((self.home / relative).read_text())
+
+    def claude_code(self, **extra):
+        definition = {"type": "stdio", "command": sys.executable, "args": [str(SERVER.resolve())], **extra}
+        return self.write(".claude.json", {"mcpServers": {"norvi-office": definition}, "projects": {}})
+
+    def test_the_preview_shows_only_the_entry_it_adds(self):
+        secret = "value-of-another-servers-key"
+        path = self.write(".config/opencode/opencode.json", {"mcp": {"other": {
+            "type": "local", "command": ["/bin/other"], "environment": {"OTHER_KEY": secret}}}})
+        before = path.read_bytes()
+        preview = self.module.install("opencode", apply=False)
+        self.assertIn("norvi-office", preview)
+        self.assertNotIn(secret, preview)
+        self.assertNotIn("other", preview)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_apply_keeps_the_rest_its_permissions_and_a_private_backup(self):
+        path = self.write(".gemini/config/mcp_config.json",
+                          {"mcpServers": {"other": {"command": "/bin/other", "env": {"OTHER_KEY": "v"}}}, "kept": 1},
+                          mode=0o640)
+        self.assertIn("Registered", self.module.install("antigravity", apply=True))
+        data = self.read(".gemini/config/mcp_config.json")
+        self.assertEqual((data["kept"], data["mcpServers"]["other"]["env"]), (1, {"OTHER_KEY": "v"}))
+        self.assertEqual(data["mcpServers"]["norvi-office"], {"command": sys.executable,
+                                                              "args": [str(SERVER.resolve())]})
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        backup = path.with_name(path.name + ".bak-norvi-office")
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+        self.assertNotIn("norvi-office", json.loads(backup.read_text())["mcpServers"])
+        self.assertEqual(sorted(item.name for item in path.parent.iterdir()), sorted([path.name, backup.name]))
+        self.module.install("gemini", apply=True)
+        created = self.home / ".gemini/settings.json"
+        self.assertEqual(stat.S_IMODE(created.stat().st_mode), 0o600, "a new settings file is the owner's only")
+        self.assertEqual(self.read(".gemini/settings.json")["mcpServers"]["norvi-office"]["timeout"], 240000)
+
+    def test_unreadable_settings_are_left_alone(self):
+        path = self.write(".config/opencode/opencode.json", "{ not json")
+        with self.assertRaisesRegex(SystemExit, "left unchanged"):
+            self.module.install("opencode", apply=True)
+        self.assertEqual(path.read_text(), "{ not json")
+
+    def test_helios_shares_what_claude_code_has_and_muse_gets_its_own_entry(self):
+        self.claude_code(env={"NORVI_OFFICE_MCP_PROFILE": "compact"})
+        selection = self.write(".helios/estate-mcp.json", {
+            "version": 2, "source": str(self.home / ".claude.json"), "servers": {"other": ["OTHER_KEY"]}})
+        self.write(".config/muse/settings.json", {"mcpServers": {"other": {"command": "/bin/other"}}, "tui": {}})
+        before = selection.read_bytes()
+        self.assertIn("Would add norvi-office to the tools Helios shares", self.module.install("helios", apply=False))
+        self.assertEqual(selection.read_bytes(), before)
+        self.module.install("helios", apply=True)
+        self.assertEqual(self.read(".helios/estate-mcp.json")["servers"],
+                         {"other": ["OTHER_KEY"], "norvi-office": ["NORVI_OFFICE_MCP_PROFILE"]})
+        muse = self.read(".config/muse/settings.json")
+        self.assertEqual(muse["tui"], {})
+        self.assertEqual({key: muse["mcpServers"]["norvi-office"][key] for key in ("type", "mode", "command")},
+                         {"type": "stdio", "mode": "optional", "command": sys.executable})
+
+    def test_helios_without_a_selection_starts_one_from_claude_code(self):
+        def claude(argv, check):
+            self.assertEqual(argv[:6], ["claude", "mcp", "add", "--scope", "user", "norvi-office"])
+            self.claude_code(env={})
+        self.assertIn("Would run: claude mcp add --scope user norvi-office --",
+                      self.module.install("helios", apply=False))
+        with patch.object(self.module.subprocess, "run", side_effect=claude) as run:
+            self.module.install("helios", apply=True)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.read(".helios/estate-mcp.json"), {
+            "version": 2, "source": str(self.home / ".claude.json"), "servers": {"norvi-office": []}})
+        self.assertEqual(stat.S_IMODE((self.home / ".helios/estate-mcp.json").stat().st_mode), 0o600)
+        self.assertFalse((self.home / ".config/muse").exists(), "Muse is not set up here")
+
+    def test_helios_refuses_what_it_could_not_load(self):
+        """One entry Helios refuses would cost its agents every shared tool, so nothing is written."""
+        source = self.write("tools.json", {"mcpServers": {}})
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(source), "servers": {}})
+        with self.assertRaisesRegex(SystemExit, "Add norvi-office to .*tools.json first"):
+            self.module.install("helios", apply=True)
+        self.write("tools.json", {"mcpServers": {"norvi-office": {"command": sys.executable, "timeout": 5}}})
+        with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
+            self.module.install("helios", apply=True)
+        self.write("tools.json", {"mcpServers": {"norvi-office": {"command": "python3", "args": []}}})
+        with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
+            self.module.install("helios", apply=True)
+        self.assertEqual(self.read(".helios/estate-mcp.json")["servers"], {})
+        selection.write_text(json.dumps({"version": 1, "servers": []}))
+        with self.assertRaisesRegex(SystemExit, "form this version does not know"):
+            self.module.install("helios", apply=True)
+
+    def test_helios_loads_what_install_writes(self):
+        try:
+            from helios.backend.estate_config import load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        self.claude_code()
+        self.write(".helios/estate-mcp.json", {"version": 2, "source": str(self.home / ".claude.json"),
+                                               "servers": {}})
+        self.module.install("helios", apply=True)
+        loaded = load_selected(self.home / ".helios/estate-mcp.json")
+        self.assertEqual([(server.name, server.command, server.args) for server in loaded],
+                         [("norvi-office", sys.executable, (str(SERVER.resolve()),))])
 
 
 if __name__ == "__main__":

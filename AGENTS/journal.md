@@ -1,5 +1,27 @@
 # Journal
 
+## 2026-12-05 — 1.7.2: Helios, Gemini and opencode on the Agents page
+- The owner: the Agents page showed Claude Code and Codex as set up, no Helios, and Gemini and opencode as
+  not set up. Gemini there is Antigravity's `agy`, which Helios runs; the Gemini CLI is not installed.
+  opencode lives in `~/.opencode/bin`, outside the desktop's PATH.
+- How Helios hands out tools: `~/.helios/estate-mcp.json` (or `$HELIOS_STATE_DIR`) selects servers by
+  name and pins the environment names each may receive; definitions come from its `source`, Claude
+  Code's `~/.claude.json`. Kimi and OpenRouter sessions take the selection directly. Antigravity
+  (`~/.gemini/config/mcp_config.json`) and Muse (`~/.config/muse/settings.json`) keep their own lists,
+  which Helios's setup fills with proxy entries through `/usr/lib/helios/helios-estate-mcp`. Helios's
+  `load_selected` refuses the whole selection if one entry is invalid, so `install helios` checks the
+  definition the way Helios does and writes nothing otherwise. Norvi Office needs no credentials, so its
+  Antigravity and Muse entries run the server directly; Helios's setup keeps direct entries and replaces
+  only proxies. Do not use Helios's `setup-codex-estate --replace-manifest` to add one server: it
+  rewrites the whole selection and resyncs every list.
+- The old dry run of `install opencode` printed the whole `mcp` list, other servers' environment values
+  included. Previews now print only the added entry; writes are atomic, keep the mode, and back up 0600.
+- The Agents rows map to programs (`agents.PROGRAMS`): a row is set up when every installed program
+  behind it lists norvi-office. Checked with the owner's real settings (Office Settings in the GUI
+  sandbox with the real home read-only: all five rows set up), with Set up run against a throwaway home,
+  and with Helios's own `load_selected` loading what `install helios` writes (that test skips where
+  Helios is not installed).
+
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at
   60 or 120 Hz through the lab's test driver and counts the sizes Office presents. At 4K and 120 Hz

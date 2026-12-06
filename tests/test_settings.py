@@ -125,22 +125,86 @@ class AgentTests(unittest.TestCase):
                                  else None, return_value=outcome):
                 self.assertIsNone(agents.status())
 
-    def test_registered_reads_each_clients_own_file(self):
+    @staticmethod
+    def write(path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+
+    def isolated(self, home, which=None):
+        environ = {name: value for name, value in os.environ.items() if name != "HELIOS_STATE_DIR"}
+        environ["XDG_CONFIG_HOME"] = str(home / ".config")
+        return patch.dict(os.environ, environ, clear=True), \
+            patch.object(agents.shutil, "which", side_effect=lambda command: (which or {}).get(command))
+
+    def test_registered_reads_each_programs_own_file(self):
+        rows = [client for client, _n, _d in agents.CLIENTS]
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
-            with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(home / ".config")}):
-                self.assertFalse(any(agents.registered(client, home) for client, _n, _d in agents.CLIENTS))
-                (home / ".claude.json").write_text(json.dumps({"mcpServers": {"norvi-office": {}}}))
-                (home / ".codex").mkdir()
-                (home / ".codex/config.toml").write_text('[mcp_servers.norvi-office]\ncommand = "x"\n')
-                (home / ".gemini").mkdir()
-                (home / ".gemini/settings.json").write_text(json.dumps({"mcpServers": {"other": {}}}))
-                (home / ".config/opencode").mkdir(parents=True)
-                (home / ".config/opencode/opencode.json").write_text(json.dumps({"mcp": {"norvi-office": {}}}))
-                self.assertEqual({client: agents.registered(client, home) for client, _n, _d in agents.CLIENTS},
-                                 {"claude": True, "codex": True, "gemini": False, "opencode": True})
-                (home / ".claude.json").write_text("not json")
+            environment, which = self.isolated(home)
+            with environment, which:
+                self.assertFalse(any(agents.registered(c, home) or agents.installed(c, home) for c in rows))
+                self.write(home / ".claude.json", {"mcpServers": {"norvi-office": {}}})
+                self.write(home / ".codex/config.toml", '[mcp_servers.norvi-office]\ncommand = "x"\n')
+                self.write(home / ".gemini/settings.json", {"mcpServers": {"other": {}}})
+                self.write(home / ".config/opencode/opencode.json", {"mcp": {"norvi-office": {}}})
+                self.write(home / ".helios/estate-mcp.json", {"version": 2, "servers": {"other": []}})
+                self.assertEqual({c: agents.registered(c, home) for c in rows}, {
+                    "helios": False, "claude": True, "codex": True, "gemini": False, "opencode": True})
+                self.write(home / ".claude.json", "not json")
                 self.assertFalse(agents.registered("claude", home))
+
+    def test_gemini_is_antigravity_or_the_gemini_cli(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            environment, which = self.isolated(home)
+            with environment, which:
+                self.write(home / ".gemini/config/mcp_config.json", {"mcpServers": {"norvi-office": {}}})
+                self.assertFalse(agents.installed("gemini", home))
+                self.assertTrue(agents.registered("gemini", home), "listed, though nothing is installed")
+                self.write(home / ".gemini/antigravity/bin/agy", "")  # where Antigravity's installer puts agy
+                self.assertEqual(agents.programs("gemini", home), ["antigravity"])
+                self.assertTrue(agents.registered("gemini", home))
+            environment, which = self.isolated(home, {"agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini"})
+            with environment, which:
+                self.assertEqual(agents.programs("gemini", home), ["antigravity", "gemini"])
+                self.assertFalse(agents.registered("gemini", home), "the Gemini CLI does not list it yet")
+
+    def test_helios_counts_its_selection_and_muse(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            environment, which = self.isolated(home, {"helios": "/usr/bin/helios"})
+            with environment, which:
+                self.write(home / ".helios/estate-mcp.json", {"version": 2, "servers": {"norvi-office": []}})
+                self.assertTrue(agents.installed("helios", home) and agents.registered("helios", home))
+                self.write(home / ".config/muse/settings.json", {"mcpServers": {"other": {}}})
+                self.assertFalse(agents.registered("helios", home), "Muse keeps its own list")
+                self.write(home / ".config/muse/settings.json", {"mcpServers": {"norvi-office": {}}})
+                self.assertTrue(agents.registered("helios", home))
+                os.environ["HELIOS_STATE_DIR"] = str(home / "elsewhere")
+                self.assertFalse(agents.registered("helios", home), "Helios's state directory moved")
+
+    def test_opencode_is_found_where_its_installer_puts_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            environment, which = self.isolated(home)
+            with environment, which:
+                self.assertFalse(agents.installed("opencode", home))
+                self.write(home / ".opencode/bin/opencode", "")
+                self.assertTrue(agents.installed("opencode", home))
+
+    def test_register_sets_up_each_program_that_lacks_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            environment, which = self.isolated(home, {"agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini"})
+            done = subprocess.CompletedProcess([], 0, "Registered in settings.json\n", "")
+            with environment, which, patch.object(agents.subprocess, "run", return_value=done) as run:
+                self.write(home / ".gemini/config/mcp_config.json", {"mcpServers": {"norvi-office": {}}})
+                self.assertEqual(agents.register("gemini", home), "Registered in settings.json")
+            self.assertEqual([call.args[0][-3:] for call in run.call_args_list], [["install", "gemini", "--apply"]])
+            failed = subprocess.CompletedProcess([], 1, "", "Traceback ...\nSystemExit: settings.json is broken\n")
+            with environment, which, patch.object(agents.subprocess, "run", return_value=failed):
+                with self.assertRaisesRegex(RuntimeError, "settings.json is broken"):
+                    agents.register("gemini", home)
 
     def test_the_switch_shows_what_office_shows(self):
         self.assertEqual(agents.switch_position({"mode": "ask", "all_documents_session": True}), "allow")
