@@ -53,10 +53,19 @@ agents work on documents open in Office through the agent bridge inside the
 Norvi profile. Register it with the agents you use:
 
 ```sh
-norvi-office-mcp install claude --apply     # Claude Code, and Helios's Claude sessions
+norvi-office-mcp install claude --apply       # Claude Code, and Helios's Claude sessions
 norvi-office-mcp install codex --apply
-norvi-office-mcp config opencode            # prints the entry for other clients
+norvi-office-mcp install helios --apply       # Helios's Kimi, Muse and OpenRouter sessions
+norvi-office-mcp install antigravity --apply  # Antigravity's agy, the Gemini that Helios runs
+norvi-office-mcp install gemini --apply       # the Gemini CLI
+norvi-office-mcp install opencode --apply
+norvi-office-mcp config json                  # prints the entry for other clients
 ```
+
+Without `--apply`, `install` shows only the entry it would add. It keeps
+everything else in the agent's settings file and leaves an owner-only backup
+beside it. Office Settings > Agents shows which agents have Norvi Office and
+sets up the others.
 
 The first request for a document shows a bar at the top of its window naming
 the agent, with Allow, Read only, Allow all documents and Deny. The ribbon's

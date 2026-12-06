@@ -1,5 +1,65 @@
 # Journal
 
+## 2026-12-05 — 1.7.2: Helios, Gemini and opencode on the Agents page
+- The owner: the Agents page showed Claude Code and Codex as set up, no Helios, and Gemini and opencode as
+  not set up. Gemini there is Antigravity's `agy`, which Helios runs; the Gemini CLI is not installed.
+  opencode lives in `~/.opencode/bin`, outside the desktop's PATH.
+- How Helios hands out tools: `~/.helios/estate-mcp.json` (or `$HELIOS_STATE_DIR`) selects servers by
+  name and pins the environment names each may receive; definitions come from its `source`, Claude
+  Code's `~/.claude.json`. Kimi and OpenRouter sessions take the selection directly. Antigravity
+  (`~/.gemini/config/mcp_config.json`) and Muse (`~/.config/muse/settings.json`) keep their own lists,
+  which Helios's setup fills with proxy entries through `/usr/lib/helios/helios-estate-mcp`. Helios's
+  `load_selected` refuses the whole selection if one entry is invalid, so `install helios` checks the
+  definition the way Helios does and writes nothing otherwise. Norvi Office needs no credentials, so its
+  Antigravity and Muse entries run the server directly; Helios's setup keeps direct entries and replaces
+  only proxies. Do not use Helios's `setup-codex-estate --replace-manifest` to add one server: it
+  rewrites the whole selection and resyncs every list.
+- The old dry run of `install opencode` printed the whole `mcp` list, other servers' environment values
+  included. Previews now print only the added entry; writes are atomic, keep the mode, and back up 0600.
+- The Agents rows map to programs (`agents.PROGRAMS`): a row is set up when every installed program
+  behind it lists norvi-office. Checked with the owner's real settings (Office Settings in the GUI
+  sandbox with the real home read-only: all five rows set up), with Set up run against a throwaway home,
+  and with Helios's own `load_selected` loading what `install helios` writes (that test skips where
+  Helios is not installed).
+- Cross-model review (gpt-6.1-sol) found three faults, all fixed with regression tests: the backup was
+  opened with `O_TRUNC` and so wrote through a link at the backup's name (backup and settings now go
+  through a new file and a rename); the definition check was narrower than Helios's loader (`args` as a
+  string, `env: null`, NULs, 33 arguments passed; it now applies all of Helios's rules and, where Helios is
+  installed, loads the proposed selection with Helios's own loader before writing); and the Helios row
+  showed set up when the selection's source had lost the definition, which leaves Helios loading nothing.
+- A second pass found two more, also fixed: registering with Claude Code first (when Helios's source lacks
+  the entry) wrote before the check, so it is now checked on a staged copy of the source first (a source
+  near Helios's 4 MiB read limit could otherwise tip over and cost every tool); and the Helios row now
+  asks Helios's loader, so a selection Helios refuses for any reason shows as not set up. Helios's
+  `read_json` reports an oversized file as "unreadable or invalid": its EstateConfigError is a ValueError.
+- A third pass: the check wrote the trial selection as compact JSON but the install writes it indented,
+  and Helios reads at most 16 KiB of it, so a selection near that size could pass and then be refused.
+  Both now use `settings_bytes`; a boundary test fails on the old check.
+- A fourth pass: a settings file changed by another program between the install's read and write was
+  overwritten (each write now compares the file with what was read, as Helios's setup does, and stops);
+  and an installed Muse with no settings file yet was skipped and counted as set up (Muse is now found
+  as Helios finds it, on PATH or in `~/.local/bin`, and its list created as Helios's sync creates it,
+  in `~/.config/muse/settings.json`, the file Helios reads).
+- A fifth pass: the change check ran before the backup and the staged write, so a save landing then was
+  still lost; it now runs again just before the rename, where Helios's setup checks. Muse is looked for
+  in Helios's order, `$HELIOS_MUSE_BINARY` first, then PATH, `~/.local/bin`, `/opt/homebrew/bin` and
+  `/usr/local/bin`, without running it. The settings files these agents keep have no locking protocol,
+  so a save in the instant between that last check and the rename remains possible, as it is for Helios.
+- A sixth pass: Helios's Set up ran a bare `claude`, failing where Claude Code is off PATH or absent
+  (Kimi and OpenRouter sessions do not need it). Programs are now found as Helios finds them (override
+  variable alone when set, then PATH and the installers' paths, without running anything): Claude Code
+  via `HELIOS_CLAUDE_BINARY` and `~/.local/bin`, Antigravity via `HELIOS_GOOGLE_BINARY`, `~/.gemini`,
+  `~/.local/bin` and the package-manager paths. Without Claude Code, the checked entry is written straight
+  into the file Helios reads, under the same change check.
+- A seventh pass: the staged check (stand-in source path) could pass a selection that, written with the
+  real path, exceeds Helios's 16 KiB read; the size is now checked as written, and after the source gains
+  the entry the exact selection is checked again on every path before it is written. Helios falls
+  through an unusable `HELIOS_CLAUDE_BINARY` but uses the Muse and Antigravity overrides alone; both
+  lookups now do the same.
+- An eighth pass: Claude Code is also looked for in the places Helios's resolver falls back to: the
+  standalone installer's versions (newest by number, as Helios sorts them), and the VS Code and
+  JetBrains bundles. The ninth pass found nothing major.
+
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at
   60 or 120 Hz through the lab's test driver and counts the sizes Office presents. At 4K and 120 Hz

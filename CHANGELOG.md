@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.2 — Helios, Gemini and opencode on the Agents page
+
+- **Helios has a row of its own.** Office Settings > Agents shows whether
+  Norvi Office is among the tools Helios shares with the agents it runs that
+  have no tool settings of their own (Kimi, Muse and OpenRouter), and Set up
+  adds it. Helios takes each tool's definition from Claude Code's settings, so
+  Set up registers Claude Code first when it needs to. It writes nothing if
+  Helios could not load the entry, because one entry Helios refuses would cost
+  those agents every shared tool.
+- **Gemini includes Antigravity.** The Gemini row, which was Gemini CLI, now
+  finds Antigravity's `agy`, the Gemini that Helios runs, which keeps its own
+  list of tools. The row shows Set up when every Gemini installed has Norvi
+  Office, and Set up adds it where it is missing.
+- **opencode is found where its installer puts it** (`~/.opencode/bin`), which
+  is not on the desktop's PATH.
+- **Previews of `norvi-office-mcp install` no longer show other tools'
+  settings.** The dry run printed the whole list it would write, including the
+  environment of every other server in the file, which often holds API keys. It
+  now prints only the entry it adds. A write replaces the file in one step,
+  keeps its permissions and leaves an owner-only backup; a new file is
+  readable by its owner only. `install` also takes `helios` and `antigravity`.
+
 ## 1.7.1 — Smoother window resizing
 
 - **Resizing no longer waits on the disk.** While a Writer or Calc window

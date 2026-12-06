@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -476,6 +478,332 @@ class NameTests(unittest.TestCase):
         self.assertIn(str(SERVER.resolve()), module.snippet("claude"))
         self.assertIn('"type": "local"', module.snippet("opencode"))
         self.assertIn("[mcp_servers.norvi-office]", module.snippet("codex"))
+
+
+class InstallTests(unittest.TestCase):
+    """norvi-office-mcp install: what it adds for each agent, what it keeps, and what its preview shows."""
+
+    def setUp(self):
+        self.module = load("agent_mcp_install", SERVER)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        environment = {name: value for name, value in os.environ.items()
+                       if not name.startswith("HELIOS_") and name != "XDG_CONFIG_HOME"}
+        patcher = patch.dict(os.environ, dict(environment, HOME=str(self.home)), clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.programs = {}  # what is on PATH, for this test only
+        which = patch.object(self.module.shutil, "which", side_effect=lambda name: self.programs.get(name))
+        which.start()
+        self.addCleanup(which.stop)
+
+    def write(self, relative, data, mode=0o600):
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+        path.chmod(mode)
+        return path
+
+    def read(self, relative):
+        return json.loads((self.home / relative).read_text())
+
+    def claude_code(self, others=None, **extra):
+        definition = {"type": "stdio", "command": sys.executable, "args": [str(SERVER.resolve())], **extra}
+        return self.write(".claude.json", {"mcpServers": {"norvi-office": definition, **(others or {})},
+                                           "projects": {}})
+
+    def test_the_preview_shows_only_the_entry_it_adds(self):
+        secret = "value-of-another-servers-key"
+        path = self.write(".config/opencode/opencode.json", {"mcp": {"other": {
+            "type": "local", "command": ["/bin/other"], "environment": {"OTHER_KEY": secret}}}})
+        before = path.read_bytes()
+        preview = self.module.install("opencode", apply=False)
+        self.assertIn("norvi-office", preview)
+        self.assertNotIn(secret, preview)
+        self.assertNotIn("other", preview)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_apply_keeps_the_rest_its_permissions_and_a_private_backup(self):
+        path = self.write(".gemini/config/mcp_config.json",
+                          {"mcpServers": {"other": {"command": "/bin/other", "env": {"OTHER_KEY": "v"}}}, "kept": 1},
+                          mode=0o640)
+        self.assertIn("Registered", self.module.install("antigravity", apply=True))
+        data = self.read(".gemini/config/mcp_config.json")
+        self.assertEqual((data["kept"], data["mcpServers"]["other"]["env"]), (1, {"OTHER_KEY": "v"}))
+        self.assertEqual(data["mcpServers"]["norvi-office"], {"command": sys.executable,
+                                                              "args": [str(SERVER.resolve())]})
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        backup = path.with_name(path.name + ".bak-norvi-office")
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+        self.assertNotIn("norvi-office", json.loads(backup.read_text())["mcpServers"])
+        self.assertEqual(sorted(item.name for item in path.parent.iterdir()), sorted([path.name, backup.name]))
+        self.module.install("gemini", apply=True)
+        created = self.home / ".gemini/settings.json"
+        self.assertEqual(stat.S_IMODE(created.stat().st_mode), 0o600, "a new settings file is the owner's only")
+        self.assertEqual(self.read(".gemini/settings.json")["mcpServers"]["norvi-office"]["timeout"], 240000)
+
+    def test_the_backup_replaces_links_instead_of_writing_through_them(self):
+        path = self.write(".config/opencode/opencode.json", {"mcp": {"other": {"command": ["/bin/other"]}}})
+        original = path.read_bytes()
+        backup = path.with_name(path.name + ".bak-norvi-office")
+        elsewhere = self.write("elsewhere.txt", "someone else's file")
+        backup.symlink_to(elsewhere)
+        self.module.install("opencode", apply=True)
+        self.assertEqual(elsewhere.read_text(), "someone else's file")
+        self.assertFalse(backup.is_symlink())
+        self.assertEqual(backup.read_bytes(), original)
+        # A backup that is another name for the settings file itself keeps the original too.
+        backup.unlink()
+        os.link(path, backup)
+        before = path.read_bytes()
+        self.module.install("opencode", apply=True)
+        self.assertEqual(backup.read_bytes(), before)
+        self.assertIn("norvi-office", self.read(".config/opencode/opencode.json")["mcp"])
+
+    def test_a_change_made_meanwhile_is_not_overwritten(self):
+        path = self.write(".gemini/config/mcp_config.json", {"mcpServers": {}})
+        data, before = self.module.load_settings(path)
+        self.write(".gemini/config/mcp_config.json", {"mcpServers": {"added-meanwhile": {}}})
+        with self.assertRaisesRegex(SystemExit, "changed while Norvi Office was being added"):
+            self.module.write_settings(path, data, before)
+        self.assertEqual(self.read(".gemini/config/mcp_config.json"), {"mcpServers": {"added-meanwhile": {}}})
+        # Helios's selection too, whatever happens between reading it and writing it.
+        self.claude_code()
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(self.home / ".claude.json"),
+                                                           "servers": {}})
+
+        def helios_meanwhile(*_arguments):
+            selection.write_text(json.dumps({"version": 2, "source": "/elsewhere.json", "servers": {}}))
+        with patch.object(self.module, "helios_refusal", side_effect=helios_meanwhile):
+            with self.assertRaisesRegex(SystemExit, "changed while Norvi Office was being added"):
+                self.module.install("helios", apply=True)
+        self.assertEqual(self.read(".helios/estate-mcp.json")["source"], "/elsewhere.json")
+
+    def test_a_save_made_while_the_backup_is_written_is_kept(self):
+        settings = self.write(".gemini/config/mcp_config.json", {"mcpServers": {}})
+        replace = self.module.replace_file
+
+        def save_during_the_backup(path, data, mode, unchanged=None):
+            replace(path, data, mode, unchanged)
+            if path.name.endswith(".bak-norvi-office"):
+                settings.write_text(json.dumps({"mcpServers": {"saved-meanwhile": {}}}))
+        with patch.object(self.module, "replace_file", side_effect=save_during_the_backup):
+            with self.assertRaisesRegex(SystemExit, "changed while Norvi Office was being added"):
+                self.module.install("antigravity", apply=True)
+        self.assertEqual(self.read(".gemini/config/mcp_config.json"), {"mcpServers": {"saved-meanwhile": {}}})
+        self.assertEqual([item.name for item in settings.parent.iterdir() if item.name.startswith(".")], [],
+                         "no staged file is left behind")
+
+    def test_unreadable_settings_are_left_alone(self):
+        path = self.write(".config/opencode/opencode.json", "{ not json")
+        with self.assertRaisesRegex(SystemExit, "left unchanged"):
+            self.module.install("opencode", apply=True)
+        self.assertEqual(path.read_text(), "{ not json")
+
+    def test_helios_shares_what_claude_code_has_and_muse_gets_its_own_entry(self):
+        self.claude_code({"other": {"command": "/bin/other", "env": {"OTHER_KEY": "v"}}},
+                         env={"NORVI_OFFICE_MCP_PROFILE": "compact"})
+        selection = self.write(".helios/estate-mcp.json", {
+            "version": 2, "source": str(self.home / ".claude.json"), "servers": {"other": ["OTHER_KEY"]}})
+        self.write(".config/muse/settings.json", {"mcpServers": {"other": {"command": "/bin/other"}}, "tui": {}})
+        before = selection.read_bytes()
+        self.assertIn("Would add norvi-office to the tools Helios shares", self.module.install("helios", apply=False))
+        self.assertEqual(selection.read_bytes(), before)
+        self.module.install("helios", apply=True)
+        self.assertEqual(self.read(".helios/estate-mcp.json")["servers"],
+                         {"other": ["OTHER_KEY"], "norvi-office": ["NORVI_OFFICE_MCP_PROFILE"]})
+        muse = self.read(".config/muse/settings.json")
+        self.assertEqual(muse["tui"], {})
+        self.assertEqual({key: muse["mcpServers"]["norvi-office"][key] for key in ("type", "mode", "command")},
+                         {"type": "stdio", "mode": "optional", "command": sys.executable})
+
+    def test_an_installed_muse_gets_its_list_even_before_it_has_settings(self):
+        self.claude_code()
+        self.programs["muse"] = "/usr/bin/muse"
+        self.module.install("helios", apply=True)
+        muse = self.home / ".config/muse/settings.json"
+        self.assertEqual(self.read(".config/muse/settings.json")["mcpServers"]["norvi-office"]["mode"], "optional")
+        self.assertEqual(stat.S_IMODE(muse.stat().st_mode), 0o600)
+
+    def test_muse_is_found_where_helios_finds_it(self):
+        self.assertFalse(self.module.find_program(*self.module.MUSE))
+        override = self.write("tools/muse-code", "#!/bin/sh\n", mode=0o755)
+        with patch.dict(os.environ, {"HELIOS_MUSE_BINARY": str(override)}):
+            self.assertTrue(self.module.find_program(*self.module.MUSE))
+            self.claude_code()
+            self.module.install("helios", apply=True)
+            self.assertIn("norvi-office", self.read(".config/muse/settings.json")["mcpServers"])
+            override.chmod(0o644)
+            self.assertFalse(self.module.find_program(*self.module.MUSE), "Helios does not run a file it cannot execute")
+        self.write(".local/bin/muse", "#!/bin/sh\n", mode=0o755)
+        self.assertTrue(self.module.find_program(*self.module.MUSE))
+
+    def test_helios_without_a_selection_starts_one_from_claude_code(self):
+        self.programs["claude"] = "/usr/bin/claude"
+
+        def claude(argv, check):
+            self.assertEqual(argv[:6], ["/usr/bin/claude", "mcp", "add", "--scope", "user", "norvi-office"])
+            self.claude_code(env={})
+        self.assertIn("Would run: /usr/bin/claude mcp add --scope user norvi-office --",
+                      self.module.install("helios", apply=False))
+        with patch.object(self.module.subprocess, "run", side_effect=claude) as run:
+            self.module.install("helios", apply=True)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.read(".helios/estate-mcp.json"), {
+            "version": 2, "source": str(self.home / ".claude.json"), "servers": {"norvi-office": []}})
+        self.assertEqual(stat.S_IMODE((self.home / ".helios/estate-mcp.json").stat().st_mode), 0o600)
+        self.assertFalse((self.home / ".config/muse").exists(), "Muse is not set up here")
+
+    def test_helios_without_claude_code_gets_the_entry_in_the_file_it_reads(self):
+        """Kimi and OpenRouter sessions need no Claude Code; Helios still reads its settings file."""
+        self.write(".claude.json", {"mcpServers": {"other": {"command": "/bin/other"}}, "kept": 1})
+        with patch.object(self.module.subprocess, "run", side_effect=AssertionError("no Claude Code to run")):
+            self.assertIn("Would add norvi-office to", self.module.install("helios", apply=False))
+            self.module.install("helios", apply=True)
+        claude = self.read(".claude.json")
+        self.assertEqual((claude["kept"], sorted(claude["mcpServers"])), (1, ["norvi-office", "other"]))
+        self.assertEqual(self.read(".helios/estate-mcp.json")["servers"], {"norvi-office": []})
+        with self.assertRaisesRegex(SystemExit, "Claude Code was not found here"):
+            self.module.install("claude", apply=True)
+
+    def test_programs_are_found_where_helios_finds_them(self):
+        self.assertIsNone(self.module.find_program(*self.module.CLAUDE))
+        bundle = self.write(".vscode/extensions/anthropic.claude-code-2.1.0-linux-x64/resources/native-binary/claude",
+                            "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), bundle, "the VS Code extension's Claude")
+        self.write(".local/share/claude/versions/2.1.99", "#!/bin/sh\n", mode=0o755)
+        newest = self.write(".local/share/claude/versions/2.1.100", "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), newest, "the newest standalone install")
+        local = self.write(".local/bin/claude", "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), local)
+        override = self.write("tools/claude-code", "#!/bin/sh\n", mode=0o644)
+        with patch.dict(os.environ, {"HELIOS_CLAUDE_BINARY": str(override)}):
+            self.assertEqual(self.module.find_program(*self.module.CLAUDE), local, "a stale override falls through")
+            override.chmod(0o755)
+            self.assertEqual(self.module.find_program(*self.module.CLAUDE), override)
+        muse = self.write(".local/bin/muse", "#!/bin/sh\n", mode=0o755)
+        with patch.dict(os.environ, {"HELIOS_MUSE_BINARY": str(self.home / "missing")}):
+            self.assertIsNone(self.module.find_program(*self.module.MUSE), "Helios uses Muse's override alone")
+        self.assertEqual(self.module.find_program(*self.module.MUSE), muse)
+
+    def test_the_selection_size_is_checked_as_written_when_the_source_is_staged(self):
+        """The staged check reads the selection with a stand-in source path, which can be shorter."""
+        self.write(".claude.json", {"mcpServers": {}})
+        selection = {"version": 2, "source": str(self.home / ".claude.json"), "servers": {}}
+        while len(self.module.settings_bytes(selection)) < 16 * 1024 - 20:
+            selection["servers"][f"s{len(selection['servers']):04d}"] = []
+        self.write(".claude.json", {"mcpServers": {name: {"command": "/bin/true"} for name in selection["servers"]}})
+        path = self.home / ".helios/estate-mcp.json"
+        path.parent.mkdir()
+        path.write_bytes(self.module.settings_bytes(selection))
+        before = (path.read_bytes(), (self.home / ".claude.json").read_bytes())
+        with self.assertRaisesRegex(SystemExit, "larger than Helios reads.*left unchanged"):
+            self.module.install("helios", apply=True)
+        self.assertEqual((path.read_bytes(), (self.home / ".claude.json").read_bytes()), before)
+
+    # Definitions Helios's loader refuses, each of which would cost its agents every shared tool.
+    REFUSED = ({"command": sys.executable, "timeout": 5}, {"command": "python3", "args": []},
+               {"type": "http", "command": sys.executable}, {"command": sys.executable, "args": "--compact"},
+               {"command": sys.executable, "args": ["x"] * 33}, {"command": sys.executable, "args": ["\0"]},
+               {"command": sys.executable + "\0"}, {"command": sys.executable, "env": None},
+               {"command": sys.executable, "env": {"lower": "x"}}, {"command": sys.executable, "env": {"KEY": 1}},
+               {"command": sys.executable, "env": {"KEY": "a\0b"}}, [sys.executable])
+
+    def test_helios_refuses_what_it_could_not_load(self):
+        """Nothing is written for a definition Helios would refuse, by its rules or by its own loader."""
+        source = self.write("tools.json", {"mcpServers": {}})
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(source), "servers": {}})
+        with self.assertRaisesRegex(SystemExit, "Add norvi-office to .*tools.json first"):
+            self.module.install("helios", apply=True)
+        for definition in self.REFUSED:
+            self.write("tools.json", {"mcpServers": {"norvi-office": definition}})
+            with self.subTest(definition=definition), patch.object(self.module, "helios_refusal", return_value=None):
+                with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
+                    self.module.install("helios", apply=True)
+        self.assertEqual(self.read(".helios/estate-mcp.json")["servers"], {})
+        selection.write_text(json.dumps({"version": 1, "servers": []}))
+        with self.assertRaisesRegex(SystemExit, "form this version does not know"):
+            self.module.install("helios", apply=True)
+
+    def test_helios_rules_match_its_loader(self):
+        try:
+            from helios.backend.estate_config import EstateConfigError, load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        source = self.write("tools.json", {"mcpServers": {}})
+        trial = self.write("trial.json", {"version": 2, "source": str(source), "servers": {"norvi-office": []}})
+        for definition in self.REFUSED:
+            self.write("tools.json", {"mcpServers": {"norvi-office": definition}})
+            with self.subTest(definition=definition):
+                self.assertTrue(self.module.helios_problem(definition))
+                with self.assertRaises(EstateConfigError):
+                    load_selected(trial)
+        # And the loader is asked too: a selection it refuses for any reason is left as it was.
+        self.claude_code()
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(self.home / ".claude.json"),
+                                                           "servers": {"other": []}})
+        before = selection.read_bytes()
+        with self.assertRaisesRegex(SystemExit, "Helios would not load its tools"):
+            self.module.install("helios", apply=True)
+        self.assertEqual(selection.read_bytes(), before)
+
+    def test_the_check_reads_the_selection_as_it_will_be_written(self):
+        """Helios reads at most 16 KiB of its selection: one just under that, as written, is refused once
+        norvi-office is added, though the same selection without indentation would fit."""
+        try:
+            from helios.backend.estate_config import load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        claude = self.claude_code()
+        selection = {"version": 2, "source": str(claude), "servers": {}}
+        while len(self.module.settings_bytes(selection)) < 16 * 1024 - 20:
+            selection["servers"][f"s{len(selection['servers']):04d}"] = []
+        definitions = {name: {"command": "/bin/true"} for name in selection["servers"]}
+        self.claude_code(definitions)
+        path = self.home / ".helios/estate-mcp.json"
+        path.parent.mkdir()
+        path.write_bytes(self.module.settings_bytes(selection))
+        self.assertEqual(len(load_selected(path)), len(definitions), "Helios loads it now")
+        self.assertLess(len(json.dumps(dict(selection, servers={**selection["servers"], "norvi-office": []}))),
+                        16 * 1024, "it would fit without indentation")
+        before = path.read_bytes()
+        with self.assertRaisesRegex(SystemExit, "Helios would not load its tools.*left unchanged"):
+            self.module.install("helios", apply=True)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_claude_code_is_not_changed_for_a_selection_helios_would_refuse(self):
+        """Registering with Claude Code first is checked as staged: here the entry would take Claude Code's
+        settings past the size Helios reads, and Helios would then load none of its tools."""
+        try:
+            from helios.backend.estate_config import load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        claude = self.home / ".claude.json"
+        data = {"mcpServers": {"other": {"command": "/bin/other"}}, "padding": ""}
+        data["padding"] = "x" * (4 * 1024 * 1024 - 40 - len(json.dumps(data, indent=2)))
+        claude.write_text(json.dumps(data, indent=2))
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(claude),
+                                                           "servers": {"other": []}})
+        self.assertEqual([server.name for server in load_selected(selection)], ["other"], "Helios loads it now")
+        before = claude.read_bytes(), selection.read_bytes()
+        with patch.object(self.module.subprocess, "run", side_effect=AssertionError("Claude Code was changed")):
+            with self.assertRaisesRegex(SystemExit, "Helios would not load its tools.*left unchanged"):
+                self.module.install("helios", apply=True)
+        self.assertEqual((claude.read_bytes(), selection.read_bytes()), before)
+
+    def test_helios_loads_what_install_writes(self):
+        try:
+            from helios.backend.estate_config import load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        self.claude_code()
+        self.write(".helios/estate-mcp.json", {"version": 2, "source": str(self.home / ".claude.json"),
+                                               "servers": {}})
+        self.module.install("helios", apply=True)
+        loaded = load_selected(self.home / ".helios/estate-mcp.json")
+        self.assertEqual([(server.name, server.command, server.args) for server in loaded],
+                         [("norvi-office", sys.executable, (str(SERVER.resolve()),))])
 
 
 if __name__ == "__main__":
