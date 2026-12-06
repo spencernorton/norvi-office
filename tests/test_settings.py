@@ -179,6 +179,12 @@ class AgentTests(unittest.TestCase):
             environment, which = self.isolated(home, {"claude": "/usr/bin/claude"})
             with environment, which, patch.dict(os.environ, {"HELIOS_CLAUDE_BINARY": str(home / "tools/missing")}):
                 self.assertEqual(agents.programs("claude", home), ["claude"], "a stale Claude override falls through")
+            environment, which = self.isolated(home)
+            with environment, which:
+                self.assertEqual(agents.programs("claude", home), [])
+                self.write(home / ".local/share/JetBrains/IU2026.3/claude-code/x-linux-x64/resources/native-binary/"
+                           "claude", "").chmod(0o755)
+                self.assertEqual(agents.programs("claude", home), ["claude"], "the JetBrains plugin's Claude")
             environment, which = self.isolated(home, {"agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini"})
             with environment, which:
                 self.assertEqual(agents.programs("gemini", home), ["antigravity", "gemini"])

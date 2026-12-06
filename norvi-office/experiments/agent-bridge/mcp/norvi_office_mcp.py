@@ -393,7 +393,9 @@ def runnable(path):
 # Where Helios looks for the programs it runs: its override variable first, then each command on PATH or
 # path in turn (helios.backend.claude_binary and muse_binary). Helios uses the Muse and Antigravity
 # overrides alone when they are set; an unusable Claude override falls through to the other places.
-CLAUDE = ("HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude"))
+CLAUDE = ("HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude", "~/.local/share/claude/versions/*",
+                                   "~/.vscode*/extensions/anthropic.claude-code-*-linux-x64/resources/native-binary/claude",
+                                   "~/.local/share/JetBrains/*/claude-code/*linux-x64/resources/native-binary/claude"))
 MUSE = ("HELIOS_MUSE_BINARY", ("muse", "~/.local/bin/muse", "/opt/homebrew/bin/muse", "/usr/local/bin/muse"))
 STRICT_OVERRIDES = {"HELIOS_MUSE_BINARY", "HELIOS_GOOGLE_BINARY"}
 SELECTION_LIMIT = 16 * 1024  # the most of its selection Helios reads (estate_config.load_selected)
@@ -407,7 +409,11 @@ def find_program(override, commands, home=None):
         if runnable(path) or override in STRICT_OVERRIDES:
             return path if runnable(path) else None
     for command in commands:
-        if command.startswith(("~/", "/")):
+        if command.startswith("~/") and "*" in command:  # an installer's versions: the last that runs
+            path = next((path for path in sorted(home.glob(command[2:]), reverse=True) if runnable(path)), None)
+            if path:
+                return path
+        elif command.startswith(("~/", "/")):
             path = home / command[2:] if command.startswith("~/") else Path(command)
             if runnable(path):
                 return path

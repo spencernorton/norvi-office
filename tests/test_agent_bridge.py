@@ -669,6 +669,11 @@ class InstallTests(unittest.TestCase):
 
     def test_programs_are_found_where_helios_finds_them(self):
         self.assertIsNone(self.module.find_program(*self.module.CLAUDE))
+        bundle = self.write(".vscode/extensions/anthropic.claude-code-2.1.0-linux-x64/resources/native-binary/claude",
+                            "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), bundle, "the VS Code extension's Claude")
+        version = self.write(".local/share/claude/versions/2.1.3", "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), version, "a standalone install first")
         local = self.write(".local/bin/claude", "#!/bin/sh\n", mode=0o755)
         self.assertEqual(self.module.find_program(*self.module.CLAUDE), local)
         override = self.write("tools/claude-code", "#!/bin/sh\n", mode=0o644)

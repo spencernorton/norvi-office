@@ -23,7 +23,10 @@ CLIENTS = (("helios", "Helios", "Kimi, Muse and OpenRouter sessions in Helios"),
 # where Helios finds them: the override first, then each command on PATH or path in turn.
 # Gemini comes as Antigravity's agy, which Helios runs, and as the Gemini CLI; each keeps its own list.
 PROGRAMS = {"helios": (("helios", None, ("helios",)),),
-            "claude": (("claude", "HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude")),),
+            "claude": (("claude", "HELIOS_CLAUDE_BINARY", (
+                "claude", "~/.local/bin/claude", "~/.local/share/claude/versions/*",
+                "~/.vscode*/extensions/anthropic.claude-code-*-linux-x64/resources/native-binary/claude",
+                "~/.local/share/JetBrains/*/claude-code/*linux-x64/resources/native-binary/claude")),),
             "codex": (("codex", None, ("codex",)),),
             "gemini": (("antigravity", "HELIOS_GOOGLE_BINARY", ("agy", "~/.gemini/antigravity/bin/agy",
                                                                 "~/.local/bin/agy", "/opt/homebrew/bin/agy",
@@ -105,7 +108,8 @@ def found(override, commands, home):
             return True
         if override in STRICT_OVERRIDES:
             return False
-    return any(runnable(home / command[2:] if command.startswith("~/") else Path(command))
+    return any(any(runnable(path) for path in home.glob(command[2:])) if command.startswith("~/") and "*" in command
+               else runnable(home / command[2:] if command.startswith("~/") else Path(command))
                if command.startswith(("~/", "/")) else shutil.which(command) for command in commands)
 
 
