@@ -132,7 +132,7 @@ class AgentTests(unittest.TestCase):
         return path
 
     def isolated(self, home, which=None):
-        environ = {name: value for name, value in os.environ.items() if name != "HELIOS_STATE_DIR"}
+        environ = {name: value for name, value in os.environ.items() if not name.startswith("HELIOS_")}
         environ["XDG_CONFIG_HOME"] = str(home / ".config")
         return patch.dict(os.environ, environ, clear=True), \
             patch.object(agents.shutil, "which", side_effect=lambda command: (which or {}).get(command))
@@ -162,9 +162,20 @@ class AgentTests(unittest.TestCase):
                 self.write(home / ".gemini/config/mcp_config.json", {"mcpServers": {"norvi-office": {}}})
                 self.assertFalse(agents.installed("gemini", home))
                 self.assertTrue(agents.registered("gemini", home), "listed, though nothing is installed")
-                self.write(home / ".gemini/antigravity/bin/agy", "")  # where Antigravity's installer puts agy
+                agy = self.write(home / ".gemini/antigravity/bin/agy", "")  # where its installer puts agy
+                self.assertFalse(agents.installed("gemini", home), "not executable")
+                agy.chmod(0o755)
                 self.assertEqual(agents.programs("gemini", home), ["antigravity"])
                 self.assertTrue(agents.registered("gemini", home))
+                agy.unlink()
+                self.write(home / ".local/bin/agy", "").chmod(0o755)
+                self.assertEqual(agents.programs("gemini", home), ["antigravity"])
+                elsewhere = self.write(home / "tools/agy", "")
+                elsewhere.chmod(0o755)
+                with patch.dict(os.environ, {"HELIOS_GOOGLE_BINARY": str(home / "tools/missing")}):
+                    self.assertEqual(agents.programs("gemini", home), [], "Helios uses its override alone")
+                with patch.dict(os.environ, {"HELIOS_GOOGLE_BINARY": str(elsewhere)}):
+                    self.assertEqual(agents.programs("gemini", home), ["antigravity"])
             environment, which = self.isolated(home, {"agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini"})
             with environment, which:
                 self.assertEqual(agents.programs("gemini", home), ["antigravity", "gemini"])
@@ -222,7 +233,7 @@ class AgentTests(unittest.TestCase):
             environment, which = self.isolated(home)
             with environment, which:
                 self.assertFalse(agents.installed("opencode", home))
-                self.write(home / ".opencode/bin/opencode", "")
+                self.write(home / ".opencode/bin/opencode", "").chmod(0o755)
                 self.assertTrue(agents.installed("opencode", home))
 
     def test_register_sets_up_each_program_that_lacks_it(self):

@@ -19,13 +19,18 @@ CLIENTS = (("helios", "Helios", "Kimi, Muse and OpenRouter sessions in Helios"),
            ("claude", "Claude Code", "Helios and terminal sessions"), ("codex", "Codex", "OpenAI's coding agent"),
            ("gemini", "Gemini", "Antigravity in Helios, or the Gemini CLI"),
            ("opencode", "opencode", "Any model provider"))
-# The programs behind each row, as (norvi-office-mcp install client, how to find the program): a command on
-# PATH, or the place the program's own installer puts it. Gemini comes as Antigravity's agy, which Helios
-# runs, and as the Gemini CLI; each keeps its own list of MCP servers.
-PROGRAMS = {"helios": (("helios", ("helios",)),), "claude": (("claude", ("claude",)),),
-            "codex": (("codex", ("codex",)),),
-            "gemini": (("antigravity", ("agy", "~/.gemini/antigravity/bin/agy")), ("gemini", ("gemini",))),
-            "opencode": (("opencode", ("opencode", "~/.opencode/bin/opencode")),)}
+# The programs behind each row, as (norvi-office-mcp install client, override variable, where to look), found
+# where Helios finds them: the override alone when it is set, then each command on PATH or path in turn.
+# Gemini comes as Antigravity's agy, which Helios runs, and as the Gemini CLI; each keeps its own list.
+PROGRAMS = {"helios": (("helios", None, ("helios",)),),
+            "claude": (("claude", "HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude")),),
+            "codex": (("codex", None, ("codex",)),),
+            "gemini": (("antigravity", "HELIOS_GOOGLE_BINARY", ("agy", "~/.gemini/antigravity/bin/agy",
+                                                                "~/.local/bin/agy", "/opt/homebrew/bin/agy",
+                                                                "/usr/local/bin/agy")),
+                       ("gemini", None, ("gemini",))),
+            "opencode": (("opencode", None, ("opencode", "~/.opencode/bin/opencode")),)}
+MUSE = ("HELIOS_MUSE_BINARY", ("muse", "~/.local/bin/muse", "/opt/homebrew/bin/muse", "/usr/local/bin/muse"))
 MODES = {"ask": "AgentModeAsk", "allow": "AgentModeAll", "off": "AgentModeOff"}
 LEVELS = {"edit": "Allow editing", "read": "Read only", "revoke": "Stop"}
 
@@ -79,7 +84,7 @@ def listed(program, home=None):
             selection, muse = state / "estate-mcp.json", home / ".config/muse/settings.json"
             return (has(selection, "servers") and has(Path(json.loads(selection.read_text())["source"]), "mcpServers")
                     and helios_loads(selection)
-                    and (not (muse.exists() or muse_here(home)) or has(muse, "mcpServers")))
+                    and (not (muse.exists() or found(*MUSE, home)) or has(muse, "mcpServers")))
         path, section = {"claude": (home / ".claude.json", "mcpServers"),
                          "gemini": (home / ".gemini/settings.json", "mcpServers"),
                          "antigravity": (home / ".gemini/config/mcp_config.json", "mcpServers"),
@@ -89,15 +94,14 @@ def listed(program, home=None):
         return False
 
 
-def muse_here(home):
-    """Whether Muse is installed, looked for where Helios looks for it (its own override first), without
-    running it."""
+def found(override, commands, home):
+    """Whether a program is here, looked for where Helios looks, without running it."""
     def runnable(path):
         return path.is_file() and os.access(path, os.X_OK)
-    if os.environ.get("HELIOS_MUSE_BINARY"):
-        return runnable(Path(os.environ["HELIOS_MUSE_BINARY"]).expanduser())
-    return bool(shutil.which("muse")) or any(runnable(path) for path in (
-        home / ".local/bin/muse", Path("/opt/homebrew/bin/muse"), Path("/usr/local/bin/muse")))
+    if override and os.environ.get(override):
+        return runnable(Path(os.environ[override]).expanduser())
+    return any(runnable(home / command[2:] if command.startswith("~/") else Path(command))
+               if command.startswith(("~/", "/")) else shutil.which(command) for command in commands)
 
 
 def helios_loads(selection):
@@ -117,9 +121,7 @@ def helios_loads(selection):
 def programs(client, home=None):
     """The install clients of a row's programs that are installed here."""
     home = Path(home or Path.home())
-    return [program for program, commands in PROGRAMS[client]
-            if any((home / command[2:]).is_file() if command.startswith("~/") else shutil.which(command)
-                   for command in commands)]
+    return [program for program, override, commands in PROGRAMS[client] if found(override, commands, home)]
 
 
 def installed(client, home=None):
@@ -132,7 +134,7 @@ def registered(client, home=None):
     present = programs(client, home)
     if present:
         return all(listed(program, home) for program in present)
-    return any(listed(program, home) for program, _commands in PROGRAMS[client])
+    return any(listed(program, home) for program, _override, _commands in PROGRAMS[client])
 
 
 def register(client, home=None):

@@ -489,7 +489,7 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
         environment = {name: value for name, value in os.environ.items()
-                       if name not in ("HELIOS_STATE_DIR", "XDG_CONFIG_HOME")}
+                       if not name.startswith("HELIOS_") and name != "XDG_CONFIG_HOME"}
         patcher = patch.dict(os.environ, dict(environment, HOME=str(self.home)), clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -627,23 +627,25 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(muse.stat().st_mode), 0o600)
 
     def test_muse_is_found_where_helios_finds_it(self):
-        self.assertFalse(self.module.muse_here())
+        self.assertFalse(self.module.find_program(*self.module.MUSE))
         override = self.write("tools/muse-code", "#!/bin/sh\n", mode=0o755)
         with patch.dict(os.environ, {"HELIOS_MUSE_BINARY": str(override)}):
-            self.assertTrue(self.module.muse_here())
+            self.assertTrue(self.module.find_program(*self.module.MUSE))
             self.claude_code()
             self.module.install("helios", apply=True)
             self.assertIn("norvi-office", self.read(".config/muse/settings.json")["mcpServers"])
             override.chmod(0o644)
-            self.assertFalse(self.module.muse_here(), "Helios does not run a file it cannot execute")
+            self.assertFalse(self.module.find_program(*self.module.MUSE), "Helios does not run a file it cannot execute")
         self.write(".local/bin/muse", "#!/bin/sh\n", mode=0o755)
-        self.assertTrue(self.module.muse_here())
+        self.assertTrue(self.module.find_program(*self.module.MUSE))
 
     def test_helios_without_a_selection_starts_one_from_claude_code(self):
+        self.programs["claude"] = "/usr/bin/claude"
+
         def claude(argv, check):
-            self.assertEqual(argv[:6], ["claude", "mcp", "add", "--scope", "user", "norvi-office"])
+            self.assertEqual(argv[:6], ["/usr/bin/claude", "mcp", "add", "--scope", "user", "norvi-office"])
             self.claude_code(env={})
-        self.assertIn("Would run: claude mcp add --scope user norvi-office --",
+        self.assertIn("Would run: /usr/bin/claude mcp add --scope user norvi-office --",
                       self.module.install("helios", apply=False))
         with patch.object(self.module.subprocess, "run", side_effect=claude) as run:
             self.module.install("helios", apply=True)
@@ -652,6 +654,28 @@ class InstallTests(unittest.TestCase):
             "version": 2, "source": str(self.home / ".claude.json"), "servers": {"norvi-office": []}})
         self.assertEqual(stat.S_IMODE((self.home / ".helios/estate-mcp.json").stat().st_mode), 0o600)
         self.assertFalse((self.home / ".config/muse").exists(), "Muse is not set up here")
+
+    def test_helios_without_claude_code_gets_the_entry_in_the_file_it_reads(self):
+        """Kimi and OpenRouter sessions need no Claude Code; Helios still reads its settings file."""
+        self.write(".claude.json", {"mcpServers": {"other": {"command": "/bin/other"}}, "kept": 1})
+        with patch.object(self.module.subprocess, "run", side_effect=AssertionError("no Claude Code to run")):
+            self.assertIn("Would add norvi-office to", self.module.install("helios", apply=False))
+            self.module.install("helios", apply=True)
+        claude = self.read(".claude.json")
+        self.assertEqual((claude["kept"], sorted(claude["mcpServers"])), (1, ["norvi-office", "other"]))
+        self.assertEqual(self.read(".helios/estate-mcp.json")["servers"], {"norvi-office": []})
+        with self.assertRaisesRegex(SystemExit, "Claude Code was not found here"):
+            self.module.install("claude", apply=True)
+
+    def test_programs_are_found_where_helios_finds_them(self):
+        self.assertIsNone(self.module.find_program(*self.module.CLAUDE))
+        local = self.write(".local/bin/claude", "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), local)
+        override = self.write("tools/claude-code", "#!/bin/sh\n", mode=0o644)
+        with patch.dict(os.environ, {"HELIOS_CLAUDE_BINARY": str(override)}):
+            self.assertIsNone(self.module.find_program(*self.module.CLAUDE), "Helios uses its override alone")
+            override.chmod(0o755)
+            self.assertEqual(self.module.find_program(*self.module.CLAUDE), override)
 
     # Definitions Helios's loader refuses, each of which would cost its agents every shared tool.
     REFUSED = ({"command": sys.executable, "timeout": 5}, {"command": "python3", "args": []},

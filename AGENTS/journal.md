@@ -45,6 +45,12 @@
   in Helios's order, `$HELIOS_MUSE_BINARY` first, then PATH, `~/.local/bin`, `/opt/homebrew/bin` and
   `/usr/local/bin`, without running it. The settings files these agents keep have no locking protocol,
   so a save in the instant between that last check and the rename remains possible, as it is for Helios.
+- A sixth pass: Helios's Set up ran a bare `claude`, failing where Claude Code is off PATH or absent
+  (Kimi and OpenRouter sessions do not need it). Programs are now found as Helios finds them (override
+  variable alone when set, then PATH and the installers' paths, without running anything): Claude Code
+  via `HELIOS_CLAUDE_BINARY` and `~/.local/bin`, Antigravity via `HELIOS_GOOGLE_BINARY`, `~/.gemini`,
+  `~/.local/bin` and the package-manager paths. Without Claude Code, the checked entry is written straight
+  into the file Helios reads, under the same change check.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

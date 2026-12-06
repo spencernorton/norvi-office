@@ -390,14 +390,26 @@ def runnable(path):
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def muse_here(home=None):
-    """Whether Muse is installed, looked for where Helios looks for it (its own override first), without
-    running it."""
+# Where Helios looks for the programs it runs: its override variable alone when that is set, then each
+# command on PATH or path in turn (helios.backend.claude_binary and muse_binary).
+CLAUDE = ("HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude"))
+MUSE = ("HELIOS_MUSE_BINARY", ("muse", "~/.local/bin/muse", "/opt/homebrew/bin/muse", "/usr/local/bin/muse"))
+
+
+def find_program(override, commands, home=None):
+    """A program's path, found where Helios finds it, without running it; None when it is not here."""
     home = Path(home or Path.home())
-    if os.environ.get("HELIOS_MUSE_BINARY"):
-        return runnable(Path(os.environ["HELIOS_MUSE_BINARY"]).expanduser())
-    return bool(shutil.which("muse")) or any(runnable(path) for path in (
-        home / ".local/bin/muse", Path("/opt/homebrew/bin/muse"), Path("/usr/local/bin/muse")))
+    if override and os.environ.get(override):
+        path = Path(os.environ[override]).expanduser()
+        return path if runnable(path) else None
+    for command in commands:
+        if command.startswith(("~/", "/")):
+            path = home / command[2:] if command.startswith("~/") else Path(command)
+            if runnable(path):
+                return path
+        elif shutil.which(command):
+            return Path(shutil.which(command))
+    return None
 
 
 def helios_problem(definition):
@@ -455,7 +467,7 @@ def install_helios(command, apply):
             or not isinstance(selection.get("source"), str) or not Path(selection["source"]).is_absolute()):
         raise SystemExit(f"{path} is in a form this version does not know; left unchanged.")
     source = Path(selection["source"])
-    source_data = read_settings(source)
+    source_data, source_before = load_settings(source)
     servers = source_data.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise SystemExit(f"{source} has no usable mcpServers list; left unchanged.")
@@ -475,7 +487,12 @@ def install_helios(command, apply):
     if refusal:
         raise SystemExit(f"Helios would not load its tools with this entry ({refusal}); left unchanged.")
     steps = []
-    if register_claude:
+    if register_claude and not find_program(*CLAUDE):
+        # Claude Code is not here to write its own settings: the file Helios reads gets the checked entry.
+        if apply:
+            write_settings(source, source_data, source_before)
+        steps.append(f"{'Added' if apply else 'Would add'} norvi-office to {source}, where Helios reads it.")
+    elif register_claude:
         steps.append(install("claude", apply))
         if apply:  # check what Claude Code wrote
             definition = read_settings(source).get("mcpServers", {}).get("norvi-office")
@@ -488,7 +505,7 @@ def install_helios(command, apply):
                                  f"({refusal}); Helios's settings left unchanged.")
     # Muse's list, where Helios keeps it; created as Helios's own setup creates it when Muse has none yet.
     muse = Path.home() / ".config/muse/settings.json"
-    if muse.exists() or muse_here():
+    if muse.exists() or find_program(*MUSE):
         steps.append(add_server(muse, "mcpServers", {"type": "stdio", "mode": "optional", "command": command[0],
                                                      "args": command[1:]}, apply))
     # Helios's own list last: it is what shows Helios as set up, so a failure before it leaves the step to redo.
@@ -503,8 +520,11 @@ def install_helios(command, apply):
 def install(client, apply):
     command = server_command()
     if client in ("claude", "codex"):
-        argv = [client, "mcp", "add", *(("--scope", "user") if client == "claude" else ()), "norvi-office", "--",
-                *command]
+        program = find_program(*CLAUDE) if client == "claude" else find_program(None, ("codex",))
+        if program is None:
+            raise SystemExit(("Claude Code" if client == "claude" else "Codex") + " was not found here.")
+        argv = [str(program), "mcp", "add", *(("--scope", "user") if client == "claude" else ()), "norvi-office",
+                "--", *command]
         if not apply:
             return "Would run: " + " ".join(argv)
         subprocess.run(argv, check=True)
