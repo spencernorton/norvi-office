@@ -20,7 +20,7 @@ CLIENTS = (("helios", "Helios", "Kimi, Muse and OpenRouter sessions in Helios"),
            ("gemini", "Gemini", "Antigravity in Helios, or the Gemini CLI"),
            ("opencode", "opencode", "Any model provider"))
 # The programs behind each row, as (norvi-office-mcp install client, override variable, where to look), found
-# where Helios finds them: the override alone when it is set, then each command on PATH or path in turn.
+# where Helios finds them: the override first, then each command on PATH or path in turn.
 # Gemini comes as Antigravity's agy, which Helios runs, and as the Gemini CLI; each keeps its own list.
 PROGRAMS = {"helios": (("helios", None, ("helios",)),),
             "claude": (("claude", "HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude")),),
@@ -31,6 +31,8 @@ PROGRAMS = {"helios": (("helios", None, ("helios",)),),
                        ("gemini", None, ("gemini",))),
             "opencode": (("opencode", None, ("opencode", "~/.opencode/bin/opencode")),)}
 MUSE = ("HELIOS_MUSE_BINARY", ("muse", "~/.local/bin/muse", "/opt/homebrew/bin/muse", "/usr/local/bin/muse"))
+# Helios uses these overrides alone when they are set; an unusable Claude override falls through.
+STRICT_OVERRIDES = {"HELIOS_MUSE_BINARY", "HELIOS_GOOGLE_BINARY"}
 MODES = {"ask": "AgentModeAsk", "allow": "AgentModeAll", "off": "AgentModeOff"}
 LEVELS = {"edit": "Allow editing", "read": "Read only", "revoke": "Stop"}
 
@@ -99,7 +101,10 @@ def found(override, commands, home):
     def runnable(path):
         return path.is_file() and os.access(path, os.X_OK)
     if override and os.environ.get(override):
-        return runnable(Path(os.environ[override]).expanduser())
+        if runnable(Path(os.environ[override]).expanduser()):
+            return True
+        if override in STRICT_OVERRIDES:
+            return False
     return any(runnable(home / command[2:] if command.startswith("~/") else Path(command))
                if command.startswith(("~/", "/")) else shutil.which(command) for command in commands)
 

@@ -176,6 +176,9 @@ class AgentTests(unittest.TestCase):
                     self.assertEqual(agents.programs("gemini", home), [], "Helios uses its override alone")
                 with patch.dict(os.environ, {"HELIOS_GOOGLE_BINARY": str(elsewhere)}):
                     self.assertEqual(agents.programs("gemini", home), ["antigravity"])
+            environment, which = self.isolated(home, {"claude": "/usr/bin/claude"})
+            with environment, which, patch.dict(os.environ, {"HELIOS_CLAUDE_BINARY": str(home / "tools/missing")}):
+                self.assertEqual(agents.programs("claude", home), ["claude"], "a stale Claude override falls through")
             environment, which = self.isolated(home, {"agy": "/usr/bin/agy", "gemini": "/usr/bin/gemini"})
             with environment, which:
                 self.assertEqual(agents.programs("gemini", home), ["antigravity", "gemini"])

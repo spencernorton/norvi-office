@@ -390,10 +390,13 @@ def runnable(path):
     return path.is_file() and os.access(path, os.X_OK)
 
 
-# Where Helios looks for the programs it runs: its override variable alone when that is set, then each
-# command on PATH or path in turn (helios.backend.claude_binary and muse_binary).
+# Where Helios looks for the programs it runs: its override variable first, then each command on PATH or
+# path in turn (helios.backend.claude_binary and muse_binary). Helios uses the Muse and Antigravity
+# overrides alone when they are set; an unusable Claude override falls through to the other places.
 CLAUDE = ("HELIOS_CLAUDE_BINARY", ("claude", "~/.local/bin/claude"))
 MUSE = ("HELIOS_MUSE_BINARY", ("muse", "~/.local/bin/muse", "/opt/homebrew/bin/muse", "/usr/local/bin/muse"))
+STRICT_OVERRIDES = {"HELIOS_MUSE_BINARY", "HELIOS_GOOGLE_BINARY"}
+SELECTION_LIMIT = 16 * 1024  # the most of its selection Helios reads (estate_config.load_selected)
 
 
 def find_program(override, commands, home=None):
@@ -401,7 +404,8 @@ def find_program(override, commands, home=None):
     home = Path(home or Path.home())
     if override and os.environ.get(override):
         path = Path(os.environ[override]).expanduser()
-        return path if runnable(path) else None
+        if runnable(path) or override in STRICT_OVERRIDES:
+            return path if runnable(path) else None
     for command in commands:
         if command.startswith(("~/", "/")):
             path = home / command[2:] if command.startswith("~/") else Path(command)
@@ -483,7 +487,9 @@ def install_helios(command, apply):
         raise SystemExit(f"Helios cannot share the norvi-office entry in {source}: {problem}. Left unchanged.")
     # The names Helios lets through to the server, pinned as its own setup pins them.
     selection["servers"] = {**selection["servers"], "norvi-office": sorted(definition.get("env", {}))}
-    refusal = helios_refusal(selection, source_data if register_claude else None)
+    # The staged check reads the selection with a stand-in source path, so its size is checked as written.
+    refusal = ("its selection would be larger than Helios reads" if len(settings_bytes(selection)) > SELECTION_LIMIT
+               else helios_refusal(selection, source_data if register_claude else None))
     if refusal:
         raise SystemExit(f"Helios would not load its tools with this entry ({refusal}); left unchanged.")
     steps = []
@@ -494,15 +500,15 @@ def install_helios(command, apply):
         steps.append(f"{'Added' if apply else 'Would add'} norvi-office to {source}, where Helios reads it.")
     elif register_claude:
         steps.append(install("claude", apply))
-        if apply:  # check what Claude Code wrote
-            definition = read_settings(source).get("mcpServers", {}).get("norvi-office")
-            refusal = helios_problem(definition) if definition is not None else "Claude Code does not list it"
-            if not refusal:
-                selection["servers"]["norvi-office"] = sorted(definition.get("env", {}))
-                refusal = helios_refusal(selection)
-            if refusal:
-                raise SystemExit(f"Registered with Claude Code, but Helios would not load its tools with it "
-                                 f"({refusal}); Helios's settings left unchanged.")
+    if register_claude and apply:  # check the source as written, and the selection as it will be written
+        definition = read_settings(source).get("mcpServers", {}).get("norvi-office")
+        refusal = helios_problem(definition) if definition is not None else f"{source} does not list it"
+        if not refusal:
+            selection["servers"]["norvi-office"] = sorted(definition.get("env", {}))
+            refusal = helios_refusal(selection)
+        if refusal:
+            raise SystemExit(f"norvi-office is in {source} now, but Helios would not load its tools with it "
+                             f"({refusal}); Helios's settings left unchanged.")
     # Muse's list, where Helios keeps it; created as Helios's own setup creates it when Muse has none yet.
     muse = Path.home() / ".config/muse/settings.json"
     if muse.exists() or find_program(*MUSE):

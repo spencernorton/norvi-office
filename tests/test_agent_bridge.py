@@ -673,9 +673,28 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.module.find_program(*self.module.CLAUDE), local)
         override = self.write("tools/claude-code", "#!/bin/sh\n", mode=0o644)
         with patch.dict(os.environ, {"HELIOS_CLAUDE_BINARY": str(override)}):
-            self.assertIsNone(self.module.find_program(*self.module.CLAUDE), "Helios uses its override alone")
+            self.assertEqual(self.module.find_program(*self.module.CLAUDE), local, "a stale override falls through")
             override.chmod(0o755)
             self.assertEqual(self.module.find_program(*self.module.CLAUDE), override)
+        muse = self.write(".local/bin/muse", "#!/bin/sh\n", mode=0o755)
+        with patch.dict(os.environ, {"HELIOS_MUSE_BINARY": str(self.home / "missing")}):
+            self.assertIsNone(self.module.find_program(*self.module.MUSE), "Helios uses Muse's override alone")
+        self.assertEqual(self.module.find_program(*self.module.MUSE), muse)
+
+    def test_the_selection_size_is_checked_as_written_when_the_source_is_staged(self):
+        """The staged check reads the selection with a stand-in source path, which can be shorter."""
+        self.write(".claude.json", {"mcpServers": {}})
+        selection = {"version": 2, "source": str(self.home / ".claude.json"), "servers": {}}
+        while len(self.module.settings_bytes(selection)) < 16 * 1024 - 20:
+            selection["servers"][f"s{len(selection['servers']):04d}"] = []
+        self.write(".claude.json", {"mcpServers": {name: {"command": "/bin/true"} for name in selection["servers"]}})
+        path = self.home / ".helios/estate-mcp.json"
+        path.parent.mkdir()
+        path.write_bytes(self.module.settings_bytes(selection))
+        before = (path.read_bytes(), (self.home / ".claude.json").read_bytes())
+        with self.assertRaisesRegex(SystemExit, "larger than Helios reads.*left unchanged"):
+            self.module.install("helios", apply=True)
+        self.assertEqual((path.read_bytes(), (self.home / ".claude.json").read_bytes()), before)
 
     # Definitions Helios's loader refuses, each of which would cost its agents every shared tool.
     REFUSED = ({"command": sys.executable, "timeout": 5}, {"command": "python3", "args": []},

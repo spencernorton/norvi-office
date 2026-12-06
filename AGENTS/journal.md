@@ -51,6 +51,11 @@
   via `HELIOS_CLAUDE_BINARY` and `~/.local/bin`, Antigravity via `HELIOS_GOOGLE_BINARY`, `~/.gemini`,
   `~/.local/bin` and the package-manager paths. Without Claude Code, the checked entry is written straight
   into the file Helios reads, under the same change check.
+- A seventh pass: the staged check (stand-in source path) could pass a selection that, written with the
+  real path, exceeds Helios's 16 KiB read; the size is now checked as written, and after the source gains
+  the entry the exact selection is checked again on every path before it is written. Helios falls
+  through an unusable `HELIOS_CLAUDE_BINARY` but uses the Muse and Antigravity overrides alone; both
+  lookups now do the same.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at
