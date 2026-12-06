@@ -27,6 +27,11 @@
   string, `env: null`, NULs, 33 arguments passed; it now applies all of Helios's rules and, where Helios is
   installed, loads the proposed selection with Helios's own loader before writing); and the Helios row
   showed set up when the selection's source had lost the definition, which leaves Helios loading nothing.
+- A second pass found two more, also fixed: registering with Claude Code first (when Helios's source lacks
+  the entry) wrote before the check, so it is now checked on a staged copy of the source first (a source
+  near Helios's 4 MiB read limit could otherwise tip over and cost every tool); and the Helios row now
+  asks Helios's loader, so a selection Helios refuses for any reason shows as not set up. Helios's
+  `read_json` reports an oversized file as "unreadable or invalid": its EstateConfigError is a ValueError.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

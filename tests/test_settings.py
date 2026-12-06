@@ -179,7 +179,7 @@ class AgentTests(unittest.TestCase):
                 self.write(home / ".helios/estate-mcp.json", {"version": 2, "source": str(source),
                                                               "servers": {"norvi-office": []}})
                 self.assertFalse(agents.registered("helios", home), "selected, but Helios cannot load it")
-                self.write(source, {"mcpServers": {"norvi-office": {}}})
+                self.write(source, {"mcpServers": {"norvi-office": {"command": sys.executable}}})
                 self.assertTrue(agents.installed("helios", home) and agents.registered("helios", home))
                 self.write(home / ".config/muse/settings.json", {"mcpServers": {"other": {}}})
                 self.assertFalse(agents.registered("helios", home), "Muse keeps its own list")
@@ -187,6 +187,26 @@ class AgentTests(unittest.TestCase):
                 self.assertTrue(agents.registered("helios", home))
                 os.environ["HELIOS_STATE_DIR"] = str(home / "elsewhere")
                 self.assertFalse(agents.registered("helios", home), "Helios's state directory moved")
+
+    def test_the_helios_row_follows_helios_own_loader(self):
+        """Helios refuses its whole selection over one bad entry, and then shares nothing."""
+        try:
+            import helios.backend.estate_config  # noqa: F401
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            environment, which = self.isolated(home, {"helios": "/usr/bin/helios"})
+            with environment, which:
+                source = self.write(home / ".claude.json", {"mcpServers": {"norvi-office": {"command": "python3"}}})
+                self.write(home / ".helios/estate-mcp.json", {"version": 2, "source": str(source),
+                                                              "servers": {"norvi-office": []}})
+                self.assertFalse(agents.registered("helios", home), "a command without a path")
+                self.write(source, {"mcpServers": {"norvi-office": {"command": sys.executable,
+                                                                    "env": {"NEW_KEY": "x"}}}})
+                self.assertFalse(agents.registered("helios", home), "an environment name it was not given")
+                self.write(source, {"mcpServers": {"norvi-office": {"command": sys.executable}}})
+                self.assertTrue(agents.registered("helios", home))
 
     def test_opencode_is_found_where_its_installer_puts_it(self):
         with tempfile.TemporaryDirectory() as temporary:

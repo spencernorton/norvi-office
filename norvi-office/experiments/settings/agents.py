@@ -78,7 +78,7 @@ def listed(program, home=None):
             state = Path(os.environ.get("HELIOS_STATE_DIR", "").strip() or home / ".helios").expanduser()
             selection, muse = state / "estate-mcp.json", config / "muse/settings.json"
             return (has(selection, "servers") and has(Path(json.loads(selection.read_text())["source"]), "mcpServers")
-                    and (not muse.exists() or has(muse, "mcpServers")))
+                    and helios_loads(selection) and (not muse.exists() or has(muse, "mcpServers")))
         path, section = {"claude": (home / ".claude.json", "mcpServers"),
                          "gemini": (home / ".gemini/settings.json", "mcpServers"),
                          "antigravity": (home / ".gemini/config/mcp_config.json", "mcpServers"),
@@ -86,6 +86,20 @@ def listed(program, home=None):
         return has(path, section)
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         return False
+
+
+def helios_loads(selection):
+    """Whether Helios's own loader accepts its selection (it refuses all of it over one bad entry); taken as
+    yes where Helios's loader is not importable."""
+    try:
+        from helios.backend.estate_config import EstateConfigError, load_selected
+    except ImportError:
+        return True
+    try:
+        load_selected(selection)
+    except EstateConfigError:
+        return False
+    return True
 
 
 def programs(client, home=None):

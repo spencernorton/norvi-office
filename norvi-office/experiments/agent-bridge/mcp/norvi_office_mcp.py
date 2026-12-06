@@ -379,13 +379,25 @@ def helios_problem(definition):
     return None
 
 
-def helios_loader():
-    """Helios's own loader for its selection and the error it raises, where Helios is installed."""
+def helios_refusal(selection, source=None):
+    """Why Helios's own loader would refuse a selection, or None (also where Helios is not installed).
+    `source` stands in for the contents of the selection's source file, to check a change before making
+    it."""
     try:
         from helios.backend.estate_config import EstateConfigError, load_selected
     except ImportError:
         return None
-    return load_selected, EstateConfigError
+    with tempfile.TemporaryDirectory() as folder:  # private to the owner, and gone afterwards
+        trial = dict(selection)
+        if source is not None:
+            (Path(folder) / "source.json").write_text(json.dumps(source, indent=2))
+            trial["source"] = str(Path(folder) / "source.json")
+        (Path(folder) / "estate-mcp.json").write_text(json.dumps(trial))
+        try:
+            load_selected(Path(folder) / "estate-mcp.json")
+        except EstateConfigError as error:  # its messages name fields and reasons, never values
+            return str(error)
+    return None
 
 
 def install_helios(command, apply):
@@ -393,20 +405,24 @@ def install_helios(command, apply):
     of MCP servers; Muse keeps a list of its own, which gets an entry too. Helios reads each selected
     server's definition from the selection's source (Claude Code's settings unless set otherwise), so the
     source needs norvi-office first. Helios refuses the whole selection over one bad entry, which would
-    cost its agents every shared tool, so the new selection is checked first (with Helios's own loader
-    where Helios is installed) and nothing is written unless it passes."""
+    cost its agents every shared tool, so the result is checked before anything is written: by Helios's
+    rules, and by Helios's own loader where Helios is installed."""
     path = helios_state() / "estate-mcp.json"
     claude = Path.home() / ".claude.json"
     selection = read_settings(path) or {"version": 2, "source": str(claude), "servers": {}}
     if (selection.get("version") != 2 or not isinstance(selection.get("servers"), dict)
             or not isinstance(selection.get("source"), str) or not Path(selection["source"]).is_absolute()):
         raise SystemExit(f"{path} is in a form this version does not know; left unchanged.")
-    source, steps = Path(selection["source"]), []
-    definition = read_settings(source).get("mcpServers", {}).get("norvi-office")
-    if definition is None and source == claude:
-        steps.append(install("claude", apply))
-        definition = (read_settings(source).get("mcpServers", {}).get("norvi-office") if apply else
-                      {"type": "stdio", "command": command[0], "args": command[1:]})
+    source = Path(selection["source"])
+    source_data = read_settings(source)
+    servers = source_data.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise SystemExit(f"{source} has no usable mcpServers list; left unchanged.")
+    definition = servers.get("norvi-office")
+    register_claude = definition is None and source == claude
+    if register_claude:  # what `claude mcp add` writes, checked before it is written
+        definition = {"type": "stdio", "command": command[0], "args": command[1:], "env": {}}
+        source_data = {**source_data, "mcpServers": {**servers, "norvi-office": definition}}
     if definition is None:
         raise SystemExit(f"Add norvi-office to {source} first: Helios shares the servers listed there.")
     problem = helios_problem(definition)
@@ -414,17 +430,21 @@ def install_helios(command, apply):
         raise SystemExit(f"Helios cannot share the norvi-office entry in {source}: {problem}. Left unchanged.")
     # The names Helios lets through to the server, pinned as its own setup pins them.
     selection["servers"] = {**selection["servers"], "norvi-office": sorted(definition.get("env", {}))}
-    loader = helios_loader()
-    if apply and loader:
-        load_selected, refused = loader
-        with tempfile.TemporaryDirectory() as folder:
-            trial = Path(folder) / "estate-mcp.json"
-            trial.write_text(json.dumps(selection))
-            try:
-                load_selected(trial)
-            except refused as error:  # its messages name fields and reasons, never values
-                raise SystemExit(f"Helios would not load its tools with this entry ({error}); left unchanged."
-                                 ) from error
+    refusal = helios_refusal(selection, source_data if register_claude else None)
+    if refusal:
+        raise SystemExit(f"Helios would not load its tools with this entry ({refusal}); left unchanged.")
+    steps = []
+    if register_claude:
+        steps.append(install("claude", apply))
+        if apply:  # check what Claude Code wrote
+            definition = read_settings(source).get("mcpServers", {}).get("norvi-office")
+            refusal = helios_problem(definition) if definition is not None else "Claude Code does not list it"
+            if not refusal:
+                selection["servers"]["norvi-office"] = sorted(definition.get("env", {}))
+                refusal = helios_refusal(selection)
+            if refusal:
+                raise SystemExit(f"Registered with Claude Code, but Helios would not load its tools with it "
+                                 f"({refusal}); Helios's settings left unchanged.")
     muse = config_home() / "muse/settings.json"
     if muse.exists():
         steps.append(add_server(muse, "mcpServers", {"type": "stdio", "mode": "optional", "command": command[0],

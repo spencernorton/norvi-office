@@ -610,7 +610,7 @@ class InstallTests(unittest.TestCase):
             self.module.install("helios", apply=True)
         for definition in self.REFUSED:
             self.write("tools.json", {"mcpServers": {"norvi-office": definition}})
-            with self.subTest(definition=definition), patch.object(self.module, "helios_loader", return_value=None):
+            with self.subTest(definition=definition), patch.object(self.module, "helios_refusal", return_value=None):
                 with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
                     self.module.install("helios", apply=True)
         self.assertEqual(self.read(".helios/estate-mcp.json")["servers"], {})
@@ -639,6 +639,26 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Helios would not load its tools"):
             self.module.install("helios", apply=True)
         self.assertEqual(selection.read_bytes(), before)
+
+    def test_claude_code_is_not_changed_for_a_selection_helios_would_refuse(self):
+        """Registering with Claude Code first is checked as staged: here the entry would take Claude Code's
+        settings past the size Helios reads, and Helios would then load none of its tools."""
+        try:
+            from helios.backend.estate_config import load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        claude = self.home / ".claude.json"
+        data = {"mcpServers": {"other": {"command": "/bin/other"}}, "padding": ""}
+        data["padding"] = "x" * (4 * 1024 * 1024 - 40 - len(json.dumps(data, indent=2)))
+        claude.write_text(json.dumps(data, indent=2))
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(claude),
+                                                           "servers": {"other": []}})
+        self.assertEqual([server.name for server in load_selected(selection)], ["other"], "Helios loads it now")
+        before = claude.read_bytes(), selection.read_bytes()
+        with patch.object(self.module.subprocess, "run", side_effect=AssertionError("Claude Code was changed")):
+            with self.assertRaisesRegex(SystemExit, "Helios would not load its tools.*left unchanged"):
+                self.module.install("helios", apply=True)
+        self.assertEqual((claude.read_bytes(), selection.read_bytes()), before)
 
     def test_helios_loads_what_install_writes(self):
         try:
