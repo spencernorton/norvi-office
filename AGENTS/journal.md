@@ -21,6 +21,12 @@
   sandbox with the real home read-only: all five rows set up), with Set up run against a throwaway home,
   and with Helios's own `load_selected` loading what `install helios` writes (that test skips where
   Helios is not installed).
+- Cross-model review (gpt-6.1-sol) found three faults, all fixed with regression tests: the backup was
+  opened with `O_TRUNC` and so wrote through a link at the backup's name (backup and settings now go
+  through a new file and a rename); the definition check was narrower than Helios's loader (`args` as a
+  string, `env: null`, NULs, 33 arguments passed; it now applies all of Helios's rules and, where Helios is
+  installed, loads the proposed selection with Helios's own loader before writing); and the Helios row
+  showed set up when the selection's source had lost the definition, which leaves Helios loading nothing.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

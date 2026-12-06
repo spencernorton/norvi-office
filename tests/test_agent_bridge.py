@@ -504,9 +504,10 @@ class InstallTests(unittest.TestCase):
     def read(self, relative):
         return json.loads((self.home / relative).read_text())
 
-    def claude_code(self, **extra):
+    def claude_code(self, others=None, **extra):
         definition = {"type": "stdio", "command": sys.executable, "args": [str(SERVER.resolve())], **extra}
-        return self.write(".claude.json", {"mcpServers": {"norvi-office": definition}, "projects": {}})
+        return self.write(".claude.json", {"mcpServers": {"norvi-office": definition, **(others or {})},
+                                           "projects": {}})
 
     def test_the_preview_shows_only_the_entry_it_adds(self):
         secret = "value-of-another-servers-key"
@@ -538,6 +539,24 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(created.stat().st_mode), 0o600, "a new settings file is the owner's only")
         self.assertEqual(self.read(".gemini/settings.json")["mcpServers"]["norvi-office"]["timeout"], 240000)
 
+    def test_the_backup_replaces_links_instead_of_writing_through_them(self):
+        path = self.write(".config/opencode/opencode.json", {"mcp": {"other": {"command": ["/bin/other"]}}})
+        original = path.read_bytes()
+        backup = path.with_name(path.name + ".bak-norvi-office")
+        elsewhere = self.write("elsewhere.txt", "someone else's file")
+        backup.symlink_to(elsewhere)
+        self.module.install("opencode", apply=True)
+        self.assertEqual(elsewhere.read_text(), "someone else's file")
+        self.assertFalse(backup.is_symlink())
+        self.assertEqual(backup.read_bytes(), original)
+        # A backup that is another name for the settings file itself keeps the original too.
+        backup.unlink()
+        os.link(path, backup)
+        before = path.read_bytes()
+        self.module.install("opencode", apply=True)
+        self.assertEqual(backup.read_bytes(), before)
+        self.assertIn("norvi-office", self.read(".config/opencode/opencode.json")["mcp"])
+
     def test_unreadable_settings_are_left_alone(self):
         path = self.write(".config/opencode/opencode.json", "{ not json")
         with self.assertRaisesRegex(SystemExit, "left unchanged"):
@@ -545,7 +564,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(path.read_text(), "{ not json")
 
     def test_helios_shares_what_claude_code_has_and_muse_gets_its_own_entry(self):
-        self.claude_code(env={"NORVI_OFFICE_MCP_PROFILE": "compact"})
+        self.claude_code({"other": {"command": "/bin/other", "env": {"OTHER_KEY": "v"}}},
+                         env={"NORVI_OFFICE_MCP_PROFILE": "compact"})
         selection = self.write(".helios/estate-mcp.json", {
             "version": 2, "source": str(self.home / ".claude.json"), "servers": {"other": ["OTHER_KEY"]}})
         self.write(".config/muse/settings.json", {"mcpServers": {"other": {"command": "/bin/other"}}, "tui": {}})
@@ -574,22 +594,51 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE((self.home / ".helios/estate-mcp.json").stat().st_mode), 0o600)
         self.assertFalse((self.home / ".config/muse").exists(), "Muse is not set up here")
 
+    # Definitions Helios's loader refuses, each of which would cost its agents every shared tool.
+    REFUSED = ({"command": sys.executable, "timeout": 5}, {"command": "python3", "args": []},
+               {"type": "http", "command": sys.executable}, {"command": sys.executable, "args": "--compact"},
+               {"command": sys.executable, "args": ["x"] * 33}, {"command": sys.executable, "args": ["\0"]},
+               {"command": sys.executable + "\0"}, {"command": sys.executable, "env": None},
+               {"command": sys.executable, "env": {"lower": "x"}}, {"command": sys.executable, "env": {"KEY": 1}},
+               {"command": sys.executable, "env": {"KEY": "a\0b"}}, [sys.executable])
+
     def test_helios_refuses_what_it_could_not_load(self):
-        """One entry Helios refuses would cost its agents every shared tool, so nothing is written."""
+        """Nothing is written for a definition Helios would refuse, by its rules or by its own loader."""
         source = self.write("tools.json", {"mcpServers": {}})
         selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(source), "servers": {}})
         with self.assertRaisesRegex(SystemExit, "Add norvi-office to .*tools.json first"):
             self.module.install("helios", apply=True)
-        self.write("tools.json", {"mcpServers": {"norvi-office": {"command": sys.executable, "timeout": 5}}})
-        with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
-            self.module.install("helios", apply=True)
-        self.write("tools.json", {"mcpServers": {"norvi-office": {"command": "python3", "args": []}}})
-        with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
-            self.module.install("helios", apply=True)
+        for definition in self.REFUSED:
+            self.write("tools.json", {"mcpServers": {"norvi-office": definition}})
+            with self.subTest(definition=definition), patch.object(self.module, "helios_loader", return_value=None):
+                with self.assertRaisesRegex(SystemExit, "Helios cannot share"):
+                    self.module.install("helios", apply=True)
         self.assertEqual(self.read(".helios/estate-mcp.json")["servers"], {})
         selection.write_text(json.dumps({"version": 1, "servers": []}))
         with self.assertRaisesRegex(SystemExit, "form this version does not know"):
             self.module.install("helios", apply=True)
+
+    def test_helios_rules_match_its_loader(self):
+        try:
+            from helios.backend.estate_config import EstateConfigError, load_selected
+        except ImportError:
+            self.skipTest("Helios is not installed here")
+        source = self.write("tools.json", {"mcpServers": {}})
+        trial = self.write("trial.json", {"version": 2, "source": str(source), "servers": {"norvi-office": []}})
+        for definition in self.REFUSED:
+            self.write("tools.json", {"mcpServers": {"norvi-office": definition}})
+            with self.subTest(definition=definition):
+                self.assertTrue(self.module.helios_problem(definition))
+                with self.assertRaises(EstateConfigError):
+                    load_selected(trial)
+        # And the loader is asked too: a selection it refuses for any reason is left as it was.
+        self.claude_code()
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(self.home / ".claude.json"),
+                                                           "servers": {"other": []}})
+        before = selection.read_bytes()
+        with self.assertRaisesRegex(SystemExit, "Helios would not load its tools"):
+            self.module.install("helios", apply=True)
+        self.assertEqual(selection.read_bytes(), before)
 
     def test_helios_loads_what_install_writes(self):
         try:

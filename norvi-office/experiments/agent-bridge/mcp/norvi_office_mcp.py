@@ -318,28 +318,32 @@ def read_settings(path):
     return data
 
 
-def write_settings(path, data):
-    """Replace a settings file in one step, keeping its permissions and a copy of the old one beside it.
-    These files often hold other servers' credentials: a new file and the copy are readable by the owner
-    only."""
-    path = path.resolve()
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        backup = os.open(path.with_name(path.name + ".bak-norvi-office"), os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-                         0o600)
-        with os.fdopen(backup, "wb") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            stream.write(path.read_bytes())
+def replace_file(path, data, mode):
+    """Write a file in one step through a new private file beside it. Whatever is at the path now, a link
+    included, is replaced rather than written through."""
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
-        with os.fdopen(descriptor, "w") as stream:
-            stream.write(json.dumps(data, indent=2) + "\n")
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
             os.fchmod(stream.fileno(), mode)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def write_settings(path, data):
+    """Replace a settings file, keeping its permissions and a copy of the old one beside it. These files
+    often hold other servers' credentials: a new file and the copy are readable by the owner only."""
+    path = path.resolve()  # a settings file that links elsewhere is updated where it lives
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = path.read_bytes() if path.exists() else None
+    if original is not None:
+        replace_file(path.with_name(path.name + ".bak-norvi-office"), original, 0o600)
+    replace_file(path, (json.dumps(data, indent=2) + "\n").encode(),
+                 stat.S_IMODE(path.stat().st_mode) if original is not None else 0o600)
 
 
 def add_server(path, section, entry, apply):
@@ -356,12 +360,41 @@ def add_server(path, section, entry, apply):
     return f"Registered in {path} (backup beside it)."
 
 
+def helios_problem(definition):
+    """Why Helios would refuse a server's definition, by the rules its loader applies, or None."""
+    if not isinstance(definition, dict) or definition.get("type", "stdio") != "stdio":
+        return "Helios shares only servers it starts itself (stdio)"
+    if set(definition) - {"type", "command", "args", "env"}:
+        return "it has settings Helios does not take"
+    command, args, env = definition.get("command"), definition.get("args", []), definition.get("env", {})
+    if not isinstance(command, str) or "\0" in command or not Path(command).is_absolute():
+        return "its command needs an absolute path"
+    if not isinstance(args, list) or len(args) > 32 or any(
+            not isinstance(arg, str) or "\0" in arg or len(arg) > 8192 for arg in args):
+        return "its arguments are not a short list of text"
+    if not isinstance(env, dict) or any(not isinstance(name, str) or not ENV_NAME.fullmatch(name)
+                                        or not isinstance(value, str) or "\0" in value
+                                        for name, value in env.items()):
+        return "its environment is not plain NAME and text pairs"
+    return None
+
+
+def helios_loader():
+    """Helios's own loader for its selection and the error it raises, where Helios is installed."""
+    try:
+        from helios.backend.estate_config import EstateConfigError, load_selected
+    except ImportError:
+        return None
+    return load_selected, EstateConfigError
+
+
 def install_helios(command, apply):
     """Add norvi-office to the tools Helios shares. Kimi and OpenRouter sessions take Helios's selection
     of MCP servers; Muse keeps a list of its own, which gets an entry too. Helios reads each selected
     server's definition from the selection's source (Claude Code's settings unless set otherwise), so the
-    source needs norvi-office first, and a definition Helios would refuse stops the install: one bad entry
-    would cost every agent there all of its shared tools."""
+    source needs norvi-office first. Helios refuses the whole selection over one bad entry, which would
+    cost its agents every shared tool, so the new selection is checked first (with Helios's own loader
+    where Helios is installed) and nothing is written unless it passes."""
     path = helios_state() / "estate-mcp.json"
     claude = Path.home() / ".claude.json"
     selection = read_settings(path) or {"version": 2, "source": str(claude), "servers": {}}
@@ -376,20 +409,28 @@ def install_helios(command, apply):
                       {"type": "stdio", "command": command[0], "args": command[1:]})
     if definition is None:
         raise SystemExit(f"Add norvi-office to {source} first: Helios shares the servers listed there.")
-    env = (definition.get("env") or {}) if isinstance(definition, dict) else None
-    if (not isinstance(definition, dict) or definition.get("type", "stdio") != "stdio"
-            or set(definition) - {"type", "command", "args", "env"} or not isinstance(env, dict)
-            or not all(isinstance(name, str) and ENV_NAME.fullmatch(name) for name in env)
-            or not Path(str(definition.get("command", ""))).is_absolute()):
-        raise SystemExit(f"Helios cannot share the norvi-office entry in {source}: it accepts only a local "
-                         "command with an absolute path. Left unchanged.")
+    problem = helios_problem(definition)
+    if problem:
+        raise SystemExit(f"Helios cannot share the norvi-office entry in {source}: {problem}. Left unchanged.")
+    # The names Helios lets through to the server, pinned as its own setup pins them.
+    selection["servers"] = {**selection["servers"], "norvi-office": sorted(definition.get("env", {}))}
+    loader = helios_loader()
+    if apply and loader:
+        load_selected, refused = loader
+        with tempfile.TemporaryDirectory() as folder:
+            trial = Path(folder) / "estate-mcp.json"
+            trial.write_text(json.dumps(selection))
+            try:
+                load_selected(trial)
+            except refused as error:  # its messages name fields and reasons, never values
+                raise SystemExit(f"Helios would not load its tools with this entry ({error}); left unchanged."
+                                 ) from error
     muse = config_home() / "muse/settings.json"
     if muse.exists():
         steps.append(add_server(muse, "mcpServers", {"type": "stdio", "mode": "optional", "command": command[0],
                                                      "args": command[1:]}, apply))
     # Helios's own list last: it is what shows Helios as set up, so a failure before it leaves the step to redo.
     if apply:
-        selection["servers"]["norvi-office"] = sorted(env)  # the names Helios lets through, as its setup pins them
         write_settings(path, selection)
         steps.append(f"Added to the tools Helios shares, in {path} (backup beside it).")
     else:

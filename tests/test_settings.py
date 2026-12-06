@@ -129,6 +129,7 @@ class AgentTests(unittest.TestCase):
     def write(path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(data if isinstance(data, str) else json.dumps(data))
+        return path
 
     def isolated(self, home, which=None):
         environ = {name: value for name, value in os.environ.items() if name != "HELIOS_STATE_DIR"}
@@ -174,7 +175,11 @@ class AgentTests(unittest.TestCase):
             home = Path(temporary)
             environment, which = self.isolated(home, {"helios": "/usr/bin/helios"})
             with environment, which:
-                self.write(home / ".helios/estate-mcp.json", {"version": 2, "servers": {"norvi-office": []}})
+                source = self.write(home / ".claude.json", {"mcpServers": {"other": {}}})
+                self.write(home / ".helios/estate-mcp.json", {"version": 2, "source": str(source),
+                                                              "servers": {"norvi-office": []}})
+                self.assertFalse(agents.registered("helios", home), "selected, but Helios cannot load it")
+                self.write(source, {"mcpServers": {"norvi-office": {}}})
                 self.assertTrue(agents.installed("helios", home) and agents.registered("helios", home))
                 self.write(home / ".config/muse/settings.json", {"mcpServers": {"other": {}}})
                 self.assertFalse(agents.registered("helios", home), "Muse keeps its own list")
