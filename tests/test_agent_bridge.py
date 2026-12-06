@@ -672,8 +672,9 @@ class InstallTests(unittest.TestCase):
         bundle = self.write(".vscode/extensions/anthropic.claude-code-2.1.0-linux-x64/resources/native-binary/claude",
                             "#!/bin/sh\n", mode=0o755)
         self.assertEqual(self.module.find_program(*self.module.CLAUDE), bundle, "the VS Code extension's Claude")
-        version = self.write(".local/share/claude/versions/2.1.3", "#!/bin/sh\n", mode=0o755)
-        self.assertEqual(self.module.find_program(*self.module.CLAUDE), version, "a standalone install first")
+        self.write(".local/share/claude/versions/2.1.99", "#!/bin/sh\n", mode=0o755)
+        newest = self.write(".local/share/claude/versions/2.1.100", "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.module.find_program(*self.module.CLAUDE), newest, "the newest standalone install")
         local = self.write(".local/bin/claude", "#!/bin/sh\n", mode=0o755)
         self.assertEqual(self.module.find_program(*self.module.CLAUDE), local)
         override = self.write("tools/claude-code", "#!/bin/sh\n", mode=0o644)

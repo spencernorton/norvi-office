@@ -57,7 +57,8 @@
   through an unusable `HELIOS_CLAUDE_BINARY` but uses the Muse and Antigravity overrides alone; both
   lookups now do the same.
 - An eighth pass: Claude Code is also looked for in the places Helios's resolver falls back to: the
-  standalone installer's versions, and the VS Code and JetBrains bundles.
+  standalone installer's versions (newest by number, as Helios sorts them), and the VS Code and
+  JetBrains bundles. The ninth pass found nothing major.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

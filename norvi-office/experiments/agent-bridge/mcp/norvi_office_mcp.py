@@ -401,6 +401,11 @@ STRICT_OVERRIDES = {"HELIOS_MUSE_BINARY", "HELIOS_GOOGLE_BINARY"}
 SELECTION_LIMIT = 16 * 1024  # the most of its selection Helios reads (estate_config.load_selected)
 
 
+def version_order(path):
+    """Sorts 2.1.100 after 2.1.99, as Helios sorts installed versions."""
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", str(path))]
+
+
 def find_program(override, commands, home=None):
     """A program's path, found where Helios finds it, without running it; None when it is not here."""
     home = Path(home or Path.home())
@@ -409,8 +414,9 @@ def find_program(override, commands, home=None):
         if runnable(path) or override in STRICT_OVERRIDES:
             return path if runnable(path) else None
     for command in commands:
-        if command.startswith("~/") and "*" in command:  # an installer's versions: the last that runs
-            path = next((path for path in sorted(home.glob(command[2:]), reverse=True) if runnable(path)), None)
+        if command.startswith("~/") and "*" in command:  # an installer's versions: the newest that runs
+            path = next((path for path in sorted(home.glob(command[2:]), key=version_order, reverse=True)
+                         if runnable(path)), None)
             if path:
                 return path
         elif command.startswith(("~/", "/")):
