@@ -304,18 +304,26 @@ def helios_state():
     return Path(os.environ.get("HELIOS_STATE_DIR", "").strip() or Path.home() / ".helios").expanduser()
 
 
-def read_settings(path):
-    """A JSON settings file as an object ({} when there is none). Anything else stops the install and leaves
-    the file as it was."""
-    if not path.exists():
-        return {}
+def load_settings(path):
+    """A JSON settings file as an object ({} when there is none), and the bytes it was read from (None when
+    there is none). Anything else stops the install and leaves the file as it was."""
     try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return {}, None
+    except OSError as error:
+        raise SystemExit(f"{path} could not be read; left unchanged.") from error
+    try:
+        data = json.loads(raw)
+    except ValueError as error:
         raise SystemExit(f"{path} could not be read as JSON; left unchanged.") from error
     if not isinstance(data, dict):
         raise SystemExit(f"{path} is not a JSON object; left unchanged.")
-    return data
+    return data, raw
+
+
+def read_settings(path):
+    return load_settings(path)[0]
 
 
 def settings_bytes(data):
@@ -339,28 +347,32 @@ def replace_file(path, data, mode):
             os.unlink(temporary)
 
 
-def write_settings(path, data):
-    """Replace a settings file, keeping its permissions and a copy of the old one beside it. These files
-    often hold other servers' credentials: a new file and the copy are readable by the owner only."""
+def write_settings(path, data, before):
+    """Replace a settings file, keeping its permissions and a copy of the old one beside it, unless it
+    changed since it was read (`before`, None when it did not exist): another program's change is never
+    overwritten. These files often hold other servers' credentials: a new file and the copy are readable
+    by the owner only."""
     path = path.resolve()  # a settings file that links elsewhere is updated where it lives
     path.parent.mkdir(parents=True, exist_ok=True)
-    original = path.read_bytes() if path.exists() else None
-    if original is not None:
-        replace_file(path.with_name(path.name + ".bak-norvi-office"), original, 0o600)
-    replace_file(path, settings_bytes(data), stat.S_IMODE(path.stat().st_mode) if original is not None else 0o600)
+    current = path.read_bytes() if path.exists() else None
+    if current != before:
+        raise SystemExit(f"{path} changed while Norvi Office was being added; left as it is now. Try again.")
+    if current is not None:
+        replace_file(path.with_name(path.name + ".bak-norvi-office"), current, 0o600)
+    replace_file(path, settings_bytes(data), stat.S_IMODE(path.stat().st_mode) if current is not None else 0o600)
 
 
 def add_server(path, section, entry, apply):
     """Add norvi-office to one list of MCP servers in a JSON settings file and keep everything else in it.
     The preview shows only the entry it adds, because the file's other servers may carry credentials."""
-    data = read_settings(path)
+    data, before = load_settings(path)
     servers = data.setdefault(section, {})
     if not isinstance(servers, dict):
         raise SystemExit(f"{path} has no usable {section} list; left unchanged.")
     if not apply:
         return f"Would add to {section} in {path}:\n" + json.dumps({"norvi-office": entry}, indent=2)
     servers["norvi-office"] = entry
-    write_settings(path, data)
+    write_settings(path, data, before)
     return f"Registered in {path} (backup beside it)."
 
 
@@ -413,7 +425,8 @@ def install_helios(command, apply):
     rules, and by Helios's own loader where Helios is installed."""
     path = helios_state() / "estate-mcp.json"
     claude = Path.home() / ".claude.json"
-    selection = read_settings(path) or {"version": 2, "source": str(claude), "servers": {}}
+    selection, selection_before = load_settings(path)
+    selection = selection or {"version": 2, "source": str(claude), "servers": {}}
     if (selection.get("version") != 2 or not isinstance(selection.get("servers"), dict)
             or not isinstance(selection.get("source"), str) or not Path(selection["source"]).is_absolute()):
         raise SystemExit(f"{path} is in a form this version does not know; left unchanged.")
@@ -449,13 +462,14 @@ def install_helios(command, apply):
             if refusal:
                 raise SystemExit(f"Registered with Claude Code, but Helios would not load its tools with it "
                                  f"({refusal}); Helios's settings left unchanged.")
-    muse = config_home() / "muse/settings.json"
-    if muse.exists():
+    # Muse's list, where Helios keeps it; created as Helios's own setup creates it when Muse has none yet.
+    muse = Path.home() / ".config/muse/settings.json"
+    if muse.exists() or shutil.which("muse") or (Path.home() / ".local/bin/muse").is_file():
         steps.append(add_server(muse, "mcpServers", {"type": "stdio", "mode": "optional", "command": command[0],
                                                      "args": command[1:]}, apply))
     # Helios's own list last: it is what shows Helios as set up, so a failure before it leaves the step to redo.
     if apply:
-        write_settings(path, selection)
+        write_settings(path, selection, selection_before)
         steps.append(f"Added to the tools Helios shares, in {path} (backup beside it).")
     else:
         steps.append(f"Would add norvi-office to the tools Helios shares, in {path}.")

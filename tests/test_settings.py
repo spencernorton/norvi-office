@@ -181,6 +181,9 @@ class AgentTests(unittest.TestCase):
                 self.assertFalse(agents.registered("helios", home), "selected, but Helios cannot load it")
                 self.write(source, {"mcpServers": {"norvi-office": {"command": sys.executable}}})
                 self.assertTrue(agents.installed("helios", home) and agents.registered("helios", home))
+                with patch.object(agents.shutil, "which", side_effect={"helios": "/usr/bin/helios",
+                                                                       "muse": "/usr/bin/muse"}.get):
+                    self.assertFalse(agents.registered("helios", home), "Muse is here, with no settings yet")
                 self.write(home / ".config/muse/settings.json", {"mcpServers": {"other": {}}})
                 self.assertFalse(agents.registered("helios", home), "Muse keeps its own list")
                 self.write(home / ".config/muse/settings.json", {"mcpServers": {"norvi-office": {}}})

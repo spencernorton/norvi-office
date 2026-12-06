@@ -35,6 +35,11 @@
 - A third pass: the check wrote the trial selection as compact JSON but the install writes it indented,
   and Helios reads at most 16 KiB of it, so a selection near that size could pass and then be refused.
   Both now use `settings_bytes`; a boundary test fails on the old check.
+- A fourth pass: a settings file changed by another program between the install's read and write was
+  overwritten (each write now compares the file with what was read, as Helios's setup does, and stops);
+  and an installed Muse with no settings file yet was skipped and counted as set up (Muse is now found
+  as Helios finds it, on PATH or in `~/.local/bin`, and its list created as Helios's sync creates it,
+  in `~/.config/muse/settings.json`, the file Helios reads).
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

@@ -73,12 +73,13 @@ def listed(program, home=None):
         if program == "codex":
             return "[mcp_servers.norvi-office]" in (home / ".codex/config.toml").read_text()
         if program == "helios":
-            # Helios's selection of shared tools, with the definition Helios reads from the selection's
-            # source (without it Helios loads none of them), and Muse's own list where Muse is set up.
+            # Helios's selection of shared tools, as Helios's own loader accepts it (it loads none of them
+            # over one bad entry), and Muse's own list, in the file Helios keeps it in, where Muse is here.
             state = Path(os.environ.get("HELIOS_STATE_DIR", "").strip() or home / ".helios").expanduser()
-            selection, muse = state / "estate-mcp.json", config / "muse/settings.json"
+            selection, muse = state / "estate-mcp.json", home / ".config/muse/settings.json"
+            muse_here = muse.exists() or shutil.which("muse") or (home / ".local/bin/muse").is_file()
             return (has(selection, "servers") and has(Path(json.loads(selection.read_text())["source"]), "mcpServers")
-                    and helios_loads(selection) and (not muse.exists() or has(muse, "mcpServers")))
+                    and helios_loads(selection) and (not muse_here or has(muse, "mcpServers")))
         path, section = {"claude": (home / ".claude.json", "mcpServers"),
                          "gemini": (home / ".gemini/settings.json", "mcpServers"),
                          "antigravity": (home / ".gemini/config/mcp_config.json", "mcpServers"),

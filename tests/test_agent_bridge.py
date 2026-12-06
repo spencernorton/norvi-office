@@ -493,6 +493,10 @@ class InstallTests(unittest.TestCase):
         patcher = patch.dict(os.environ, dict(environment, HOME=str(self.home)), clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.programs = {}  # what is on PATH, for this test only
+        which = patch.object(self.module.shutil, "which", side_effect=lambda name: self.programs.get(name))
+        which.start()
+        self.addCleanup(which.stop)
 
     def write(self, relative, data, mode=0o600):
         path = self.home / relative
@@ -557,6 +561,25 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), before)
         self.assertIn("norvi-office", self.read(".config/opencode/opencode.json")["mcp"])
 
+    def test_a_change_made_meanwhile_is_not_overwritten(self):
+        path = self.write(".gemini/config/mcp_config.json", {"mcpServers": {}})
+        data, before = self.module.load_settings(path)
+        self.write(".gemini/config/mcp_config.json", {"mcpServers": {"added-meanwhile": {}}})
+        with self.assertRaisesRegex(SystemExit, "changed while Norvi Office was being added"):
+            self.module.write_settings(path, data, before)
+        self.assertEqual(self.read(".gemini/config/mcp_config.json"), {"mcpServers": {"added-meanwhile": {}}})
+        # Helios's selection too, whatever happens between reading it and writing it.
+        self.claude_code()
+        selection = self.write(".helios/estate-mcp.json", {"version": 2, "source": str(self.home / ".claude.json"),
+                                                           "servers": {}})
+
+        def helios_meanwhile(*_arguments):
+            selection.write_text(json.dumps({"version": 2, "source": "/elsewhere.json", "servers": {}}))
+        with patch.object(self.module, "helios_refusal", side_effect=helios_meanwhile):
+            with self.assertRaisesRegex(SystemExit, "changed while Norvi Office was being added"):
+                self.module.install("helios", apply=True)
+        self.assertEqual(self.read(".helios/estate-mcp.json")["source"], "/elsewhere.json")
+
     def test_unreadable_settings_are_left_alone(self):
         path = self.write(".config/opencode/opencode.json", "{ not json")
         with self.assertRaisesRegex(SystemExit, "left unchanged"):
@@ -579,6 +602,14 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(muse["tui"], {})
         self.assertEqual({key: muse["mcpServers"]["norvi-office"][key] for key in ("type", "mode", "command")},
                          {"type": "stdio", "mode": "optional", "command": sys.executable})
+
+    def test_an_installed_muse_gets_its_list_even_before_it_has_settings(self):
+        self.claude_code()
+        self.programs["muse"] = "/usr/bin/muse"
+        self.module.install("helios", apply=True)
+        muse = self.home / ".config/muse/settings.json"
+        self.assertEqual(self.read(".config/muse/settings.json")["mcpServers"]["norvi-office"]["mode"], "optional")
+        self.assertEqual(stat.S_IMODE(muse.stat().st_mode), 0o600)
 
     def test_helios_without_a_selection_starts_one_from_claude_code(self):
         def claude(argv, check):
