@@ -40,6 +40,11 @@
   and an installed Muse with no settings file yet was skipped and counted as set up (Muse is now found
   as Helios finds it, on PATH or in `~/.local/bin`, and its list created as Helios's sync creates it,
   in `~/.config/muse/settings.json`, the file Helios reads).
+- A fifth pass: the change check ran before the backup and the staged write, so a save landing then was
+  still lost; it now runs again just before the rename, where Helios's setup checks. Muse is looked for
+  in Helios's order, `$HELIOS_MUSE_BINARY` first, then PATH, `~/.local/bin`, `/opt/homebrew/bin` and
+  `/usr/local/bin`, without running it. The settings files these agents keep have no locking protocol,
+  so a save in the instant between that last check and the rename remains possible, as it is for Helios.
 
 ## 2026-12-05 — 1.7.1: resizing Office no longer stalls on the header
 - Spencer: resizing Writer or Calc windows is "very studdery". `scripts/lab_resize.py` drives a resize at

@@ -331,9 +331,17 @@ def settings_bytes(data):
     return (json.dumps(data, indent=2) + "\n").encode()
 
 
-def replace_file(path, data, mode):
+def current_bytes(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def replace_file(path, data, mode, unchanged=None):
     """Write a file in one step through a new private file beside it. Whatever is at the path now, a link
-    included, is replaced rather than written through."""
+    included, is replaced rather than written through. With `unchanged`, the file is replaced only if that
+    still holds just before the replacement, the last moment Helios's own setup checks too."""
     descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as stream:
@@ -341,6 +349,8 @@ def replace_file(path, data, mode):
             stream.flush()
             os.fsync(stream.fileno())
             os.fchmod(stream.fileno(), mode)
+        if unchanged is not None and not unchanged():
+            raise SystemExit(f"{path} changed while Norvi Office was being added; left as it is now. Try again.")
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
@@ -354,12 +364,12 @@ def write_settings(path, data, before):
     by the owner only."""
     path = path.resolve()  # a settings file that links elsewhere is updated where it lives
     path.parent.mkdir(parents=True, exist_ok=True)
-    current = path.read_bytes() if path.exists() else None
-    if current != before:
+    if current_bytes(path) != before:
         raise SystemExit(f"{path} changed while Norvi Office was being added; left as it is now. Try again.")
-    if current is not None:
-        replace_file(path.with_name(path.name + ".bak-norvi-office"), current, 0o600)
-    replace_file(path, settings_bytes(data), stat.S_IMODE(path.stat().st_mode) if current is not None else 0o600)
+    mode = stat.S_IMODE(path.stat().st_mode) if before is not None else 0o600
+    if before is not None:
+        replace_file(path.with_name(path.name + ".bak-norvi-office"), before, 0o600)
+    replace_file(path, settings_bytes(data), mode, unchanged=lambda: current_bytes(path) == before)
 
 
 def add_server(path, section, entry, apply):
@@ -374,6 +384,20 @@ def add_server(path, section, entry, apply):
     servers["norvi-office"] = entry
     write_settings(path, data, before)
     return f"Registered in {path} (backup beside it)."
+
+
+def runnable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def muse_here(home=None):
+    """Whether Muse is installed, looked for where Helios looks for it (its own override first), without
+    running it."""
+    home = Path(home or Path.home())
+    if os.environ.get("HELIOS_MUSE_BINARY"):
+        return runnable(Path(os.environ["HELIOS_MUSE_BINARY"]).expanduser())
+    return bool(shutil.which("muse")) or any(runnable(path) for path in (
+        home / ".local/bin/muse", Path("/opt/homebrew/bin/muse"), Path("/usr/local/bin/muse")))
 
 
 def helios_problem(definition):
@@ -464,7 +488,7 @@ def install_helios(command, apply):
                                  f"({refusal}); Helios's settings left unchanged.")
     # Muse's list, where Helios keeps it; created as Helios's own setup creates it when Muse has none yet.
     muse = Path.home() / ".config/muse/settings.json"
-    if muse.exists() or shutil.which("muse") or (Path.home() / ".local/bin/muse").is_file():
+    if muse.exists() or muse_here():
         steps.append(add_server(muse, "mcpServers", {"type": "stdio", "mode": "optional", "command": command[0],
                                                      "args": command[1:]}, apply))
     # Helios's own list last: it is what shows Helios as set up, so a failure before it leaves the step to redo.

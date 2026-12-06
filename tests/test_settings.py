@@ -184,6 +184,11 @@ class AgentTests(unittest.TestCase):
                 with patch.object(agents.shutil, "which", side_effect={"helios": "/usr/bin/helios",
                                                                        "muse": "/usr/bin/muse"}.get):
                     self.assertFalse(agents.registered("helios", home), "Muse is here, with no settings yet")
+                muse = self.write(home / "tools/muse-code", "#!/bin/sh\n")
+                muse.chmod(0o755)
+                with patch.dict(os.environ, {"HELIOS_MUSE_BINARY": str(muse)}):
+                    self.assertFalse(agents.registered("helios", home), "Muse where Helios is told to find it")
+                self.assertTrue(agents.registered("helios", home))
                 self.write(home / ".config/muse/settings.json", {"mcpServers": {"other": {}}})
                 self.assertFalse(agents.registered("helios", home), "Muse keeps its own list")
                 self.write(home / ".config/muse/settings.json", {"mcpServers": {"norvi-office": {}}})

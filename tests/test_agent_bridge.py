@@ -580,6 +580,21 @@ class InstallTests(unittest.TestCase):
                 self.module.install("helios", apply=True)
         self.assertEqual(self.read(".helios/estate-mcp.json")["source"], "/elsewhere.json")
 
+    def test_a_save_made_while_the_backup_is_written_is_kept(self):
+        settings = self.write(".gemini/config/mcp_config.json", {"mcpServers": {}})
+        replace = self.module.replace_file
+
+        def save_during_the_backup(path, data, mode, unchanged=None):
+            replace(path, data, mode, unchanged)
+            if path.name.endswith(".bak-norvi-office"):
+                settings.write_text(json.dumps({"mcpServers": {"saved-meanwhile": {}}}))
+        with patch.object(self.module, "replace_file", side_effect=save_during_the_backup):
+            with self.assertRaisesRegex(SystemExit, "changed while Norvi Office was being added"):
+                self.module.install("antigravity", apply=True)
+        self.assertEqual(self.read(".gemini/config/mcp_config.json"), {"mcpServers": {"saved-meanwhile": {}}})
+        self.assertEqual([item.name for item in settings.parent.iterdir() if item.name.startswith(".")], [],
+                         "no staged file is left behind")
+
     def test_unreadable_settings_are_left_alone(self):
         path = self.write(".config/opencode/opencode.json", "{ not json")
         with self.assertRaisesRegex(SystemExit, "left unchanged"):
@@ -610,6 +625,19 @@ class InstallTests(unittest.TestCase):
         muse = self.home / ".config/muse/settings.json"
         self.assertEqual(self.read(".config/muse/settings.json")["mcpServers"]["norvi-office"]["mode"], "optional")
         self.assertEqual(stat.S_IMODE(muse.stat().st_mode), 0o600)
+
+    def test_muse_is_found_where_helios_finds_it(self):
+        self.assertFalse(self.module.muse_here())
+        override = self.write("tools/muse-code", "#!/bin/sh\n", mode=0o755)
+        with patch.dict(os.environ, {"HELIOS_MUSE_BINARY": str(override)}):
+            self.assertTrue(self.module.muse_here())
+            self.claude_code()
+            self.module.install("helios", apply=True)
+            self.assertIn("norvi-office", self.read(".config/muse/settings.json")["mcpServers"])
+            override.chmod(0o644)
+            self.assertFalse(self.module.muse_here(), "Helios does not run a file it cannot execute")
+        self.write(".local/bin/muse", "#!/bin/sh\n", mode=0o755)
+        self.assertTrue(self.module.muse_here())
 
     def test_helios_without_a_selection_starts_one_from_claude_code(self):
         def claude(argv, check):

@@ -77,9 +77,9 @@ def listed(program, home=None):
             # over one bad entry), and Muse's own list, in the file Helios keeps it in, where Muse is here.
             state = Path(os.environ.get("HELIOS_STATE_DIR", "").strip() or home / ".helios").expanduser()
             selection, muse = state / "estate-mcp.json", home / ".config/muse/settings.json"
-            muse_here = muse.exists() or shutil.which("muse") or (home / ".local/bin/muse").is_file()
             return (has(selection, "servers") and has(Path(json.loads(selection.read_text())["source"]), "mcpServers")
-                    and helios_loads(selection) and (not muse_here or has(muse, "mcpServers")))
+                    and helios_loads(selection)
+                    and (not (muse.exists() or muse_here(home)) or has(muse, "mcpServers")))
         path, section = {"claude": (home / ".claude.json", "mcpServers"),
                          "gemini": (home / ".gemini/settings.json", "mcpServers"),
                          "antigravity": (home / ".gemini/config/mcp_config.json", "mcpServers"),
@@ -87,6 +87,17 @@ def listed(program, home=None):
         return has(path, section)
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         return False
+
+
+def muse_here(home):
+    """Whether Muse is installed, looked for where Helios looks for it (its own override first), without
+    running it."""
+    def runnable(path):
+        return path.is_file() and os.access(path, os.X_OK)
+    if os.environ.get("HELIOS_MUSE_BINARY"):
+        return runnable(Path(os.environ["HELIOS_MUSE_BINARY"]).expanduser())
+    return bool(shutil.which("muse")) or any(runnable(path) for path in (
+        home / ".local/bin/muse", Path("/opt/homebrew/bin/muse"), Path("/usr/local/bin/muse")))
 
 
 def helios_loads(selection):
