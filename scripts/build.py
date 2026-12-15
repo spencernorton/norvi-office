@@ -150,7 +150,7 @@ def build(output):
                              folder / f"norvi-office-{app}.png")
         docs = stage / "usr/share/doc/norvi-office"
         docs.mkdir(parents=True, exist_ok=True)  # The font licences are already there.
-        shutil.copy2(ROOT / "LICENSE", docs / "copyright")
+        (docs / "copyright").write_text((ROOT / "LICENSE").read_text() + "\n" + (ROOT / "NOTICE").read_text())
         copy_source(ROOT / "docs", docs / "guides")
         control = stage / "DEBIAN"
         control.mkdir()
