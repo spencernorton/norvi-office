@@ -35,7 +35,7 @@ body:
     attributes:
       label: Versions
       description: "Output of: dpkg -l norvi-office libreoffice-core | awk '/^ii/{print $2, $3}'"
-      placeholder: "norvi-office 1.7.2, libreoffice-core 26.2.7"
+      placeholder: "norvi-office 1.7.3, libreoffice-core 26.2.7"
     validations:
       required: true
   - type: textarea

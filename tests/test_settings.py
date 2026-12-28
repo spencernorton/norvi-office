@@ -71,6 +71,11 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(options["pdf_version"][0], "Default (PDF 1.7)")
         self.assertEqual(options["macro_security"], {3: "Very high", 2: "High", 1: "Medium", 0: "Low"})
 
+    def test_new_document_formats_say_they_wait_for_a_restart(self):
+        formats = [setting for _category, _group, setting in spec.settings() if setting.node.startswith(spec.FACTORIES)]
+        self.assertEqual([setting.key for setting in formats], ["writer_format", "calc_format", "impress_format"])
+        self.assertTrue(all(setting.restart for setting in formats))
+
     def test_settings_each_document_keeps_are_left_to_the_document(self):
         """LibreOffice keeps these in each document, and Norvi's default templates set them too (defaults/
         writer.ott, calc.ots), so a switch for all of Office could not keep its promise: they are not offered."""

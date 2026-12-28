@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.3 — Readable links and Save As names
+
+- **Links in cells and slides are readable on a dark desktop.** LibreOffice
+  draws them in the desktop theme's link colour, which is near white on a dark
+  desktop, so a link pasted into a sheet disappeared on the white page. They
+  are now violet on every desktop. A colour chosen under Application Colours
+  still wins.
+- **Typing in Save As goes into the name.** After a click on a folder, a place
+  or the file type, GTK sent the next letters to its file search. In a Save
+  dialog they now continue the name. A suggested name is replaced, a half-typed
+  one continues where it was. The search button, shortcuts and the Open dialog
+  work as before.
+- **Office Settings says when a new default format applies.** LibreOffice reads
+  "New documents are saved as" when it starts, so the three rows now carry the
+  note "Takes effect after Office restarts".
+
 ## 1.7.2 — Helios, Gemini and opencode on the Agents page
 
 - **Helios has a row of its own.** Office Settings > Agents shows whether

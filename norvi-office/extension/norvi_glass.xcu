@@ -86,6 +86,20 @@
         </prop>
     </item>
 
+    <!-- Links in cells and slides (#6f55d9, visited #8a4fa8). LibreOffice otherwise
+         takes the desktop theme's link colour, which is near white on a dark desktop
+         and disappears on the white page. -->
+    <item oor:path="/org.openoffice.Office.UI/ColorScheme/ColorSchemes/['COLOR_SCHEME_LIBREOFFICE_AUTOMATIC']/Links">
+        <prop oor:name="Color" oor:op="fuse">
+            <value>7296473</value>
+        </prop>
+    </item>
+    <item oor:path="/org.openoffice.Office.UI/ColorScheme/ColorSchemes/['COLOR_SCHEME_LIBREOFFICE_AUTOMATIC']/LinksVisited">
+        <prop oor:name="Color" oor:op="fuse">
+            <value>9064360</value>
+        </prop>
+    </item>
+
     <!-- Stock chrome polish: suppress first-run cruft on fresh profiles. -->
     <item oor:path="/org.openoffice.Office.Common/Misc">
         <!-- Classic toolbars (Base, Math) use the ribbon's small icons. -->

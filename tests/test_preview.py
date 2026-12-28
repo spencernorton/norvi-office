@@ -103,6 +103,21 @@ class PreviewTests(unittest.TestCase):
         objects[1]["info"]["state"] = "suspended"
         self.assertFalse(visible.video_connected(objects, 123))
 
+    def test_links_are_readable_on_the_white_page_and_a_dark_one(self):
+        items = ET.parse(ROOT / "norvi-office/extension/norvi_glass.xcu").getroot()
+        path = "/org.openoffice.Office.UI/ColorScheme/ColorSchemes/['COLOR_SCHEME_LIBREOFFICE_AUTOMATIC']/"
+        colours = {item.get("{http://openoffice.org/2001/registry}path"): item.findtext("prop/value") for item in items}
+
+        def light(colour):
+            channels = [(colour >> shift & 255) / 255 for shift in (16, 8, 0)]
+            linear = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2] + 0.05
+
+        for name in ("Links", "LinksVisited"):
+            colour = light(int(colours[path + name]))
+            self.assertGreaterEqual(light(0xFFFFFF) / colour, 4.5, name)
+            self.assertGreaterEqual(colour / light(0x1C1C1C), 3, name)
+
     def test_ribbon_uses_official_installed_icons_without_vendored_zip(self):
         fixture = SimpleNamespace(connect=None, prop=None, stop_office=None)
         with patch.dict(sys.modules, {"uno_utils": fixture}):
