@@ -1,5 +1,23 @@
 # Journal
 
+## 2026-12-28 — 1.7.3: readable links, Save As names, format rows
+- The owner: "the text is white by default" in Calc, and typing after Save As went into the search box.
+- White text: the cells held links pasted from a web page. Calc and the drawing modules draw a URL field in
+  the application colour `Links`, whose default is the GTK theme's link colour, and a sheet stays white on a
+  dark desktop. The cell's own font colour does not apply to it. The preset now sets `Links` and
+  `LinksVisited` in the automatic scheme. Unformatted text was always fine (21:1, also while typing).
+- Save As: the dialog opens with the Name field focused on every route tried (header, ribbon menu, main
+  menu, new and existing files, motion and animations on). A click in the file list or on the file type
+  moves the focus, and `GtkFileChooserWidget` then starts its search on the next letter. `header.c` hooks
+  the class's `key_press_event` for `GtkFileChooserDialog` and moves the focus to the name first, for
+  Save dialogs only, without changing the field's selection. GTK itself selects the name part when a file
+  is clicked, and keeps its extension.
+- `ooSetupFactoryDefaultFilter` is read when Office starts: a change does not reach the running Office,
+  not even for a new document. With .xlsx as the default, saving asks no "keep format" question.
+- Checks: `test_save_name.c` (real GTK dialog; four of five cases fail with the hook off) and the lab scene
+  `scripts/lab_save.py` (link contrast 1.1 before, 5.3 after; typed letters in Search before, in Name
+  after). The lab's `Key` method now types printable ASCII.
+
 ## 2026-12-05 — 1.7.2: Helios, Gemini and opencode on the Agents page
 - The owner: the Agents page showed Claude Code and Codex as set up, no Helios, and Gemini and opencode as
   not set up. Gemini there is Antigravity's `agy`, which Helios runs; the Gemini CLI is not installed.

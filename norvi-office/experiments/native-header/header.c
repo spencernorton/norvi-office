@@ -1075,6 +1075,7 @@ static gboolean engine_qualified(const char *version) {
 }
 
 static void scroll_install(void);
+static void save_name_install(void);
 
 static gboolean child_added(GSignalInvocationHint *hint, guint count,
         const GValue *values, gpointer data) {
@@ -1095,6 +1096,7 @@ static gboolean child_added(GSignalInvocationHint *hint, guint count,
         return TRUE;
 
     scroll_install();
+    save_name_install();
     Header *header = g_new0(Header, 1);
     header->refs = 1;
     header->identity = g_uuid_string_random();
@@ -1483,6 +1485,57 @@ static void scroll_event_handler(GdkEvent *event, gpointer data) {
     if (event->type == GDK_SCROLL && scroll_take(event))
         return;
     gtk_main_do_event(event);
+}
+
+/* Naming a file in a Save dialog.
+ *
+ * The dialog opens with its Name field ready for typing. A click on a folder,
+ * a place or the file type moves the keyboard focus there, and GTK then sends
+ * the next letters to its file search instead of the name. In a Save dialog,
+ * text typed outside a text field continues the name. Open and folder dialogs
+ * keep GTK's search, as do the search field itself and every shortcut. */
+static gboolean (*save_name_next)(GtkWidget *dialog, GdkEventKey *event);
+
+static void save_name_find(GtkWidget *widget, gpointer data) {
+    GtkWidget **found = data;
+    if (*found)
+        return;
+    if (g_strcmp0(G_OBJECT_TYPE_NAME(widget), "GtkFileChooserEntry") == 0) {
+        if (gtk_widget_get_mapped(widget) && gtk_widget_is_sensitive(widget))
+            *found = widget;
+    } else if (GTK_IS_CONTAINER(widget)) {
+        gtk_container_forall(GTK_CONTAINER(widget), save_name_find, data);
+    }
+}
+
+static gboolean save_name_text(const GdkEventKey *event) {
+    /* Shift and AltGr write characters; the other modifiers make shortcuts. */
+    if (event->state & (GDK_CONTROL_MASK | GDK_MOD1_MASK | GDK_SUPER_MASK | GDK_HYPER_MASK | GDK_META_MASK))
+        return FALSE;
+    /* Accents start as a dead key or Compose. Space stays with the focused control. */
+    return g_unichar_isgraph(gdk_keyval_to_unicode(event->keyval)) || event->keyval == GDK_KEY_Multi_key ||
+        (event->keyval >= GDK_KEY_dead_grave && event->keyval <= GDK_KEY_dead_greek);
+}
+
+static gboolean save_name_key(GtkWidget *dialog, GdkEventKey *event) {
+    if (gtk_file_chooser_get_action(GTK_FILE_CHOOSER(dialog)) == GTK_FILE_CHOOSER_ACTION_SAVE &&
+            !GTK_IS_EDITABLE(gtk_window_get_focus(GTK_WINDOW(dialog))) && save_name_text(event)) {
+        GtkWidget *name = NULL;
+        gtk_container_forall(GTK_CONTAINER(dialog), save_name_find, &name);
+        /* Keep the field's own selection: a suggested name is selected, so typing replaces it, and
+         * a half-typed one continues at its cursor. */
+        if (name)
+            gtk_entry_grab_focus_without_selecting(GTK_ENTRY(name));
+    }
+    return save_name_next(dialog, event);
+}
+
+static void save_name_install(void) {
+    if (save_name_next)
+        return;
+    GtkWidgetClass *dialogs = g_type_class_ref(GTK_TYPE_FILE_CHOOSER_DIALOG);
+    save_name_next = dialogs->key_press_event;
+    dialogs->key_press_event = save_name_key;
 }
 
 G_MODULE_EXPORT void gtk_module_init(gint *argc, gchar ***argv) {

@@ -186,7 +186,9 @@ export default class Driver extends Extension {
     Key(name) {
         const key = {Return: Clutter.KEY_Return, Tab: Clutter.KEY_Tab,
             F10: Clutter.KEY_F10, F6: Clutter.KEY_F6,
-            Down: Clutter.KEY_Down, Right: Clutter.KEY_Right, Escape: Clutter.KEY_Escape}[name];
+            Down: Clutter.KEY_Down, Right: Clutter.KEY_Right, Escape: Clutter.KEY_Escape}[name] ??
+            // One printable ASCII character: its key value is its code.
+            (/^[ -~]$/.test(name) ? name.charCodeAt(0) : null);
         if (!key)
             throw new Error('Unsupported fixture key');
         const now = GLib.get_monotonic_time();
