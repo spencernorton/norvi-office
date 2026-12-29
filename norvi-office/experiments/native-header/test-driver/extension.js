@@ -13,6 +13,7 @@ const API = `<node><interface name="dev.norvi.OfficeTest">
   <method name="DismissOverview"/>
   <method name="Click"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="Escape"/>
+  <method name="ToMonitor"><arg type="i" direction="in"/></method>
   <method name="Resize"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
   <method name="WindowState"><arg type="s" direction="in"/></method>
   <method name="Key"><arg type="s" direction="in"/></method>
@@ -111,6 +112,11 @@ export default class Driver extends Extension {
         return global.get_window_actors().find(actor =>
             actor.meta_window.get_window_type() === 0 &&
             actor.meta_window.get_wm_class()?.startsWith('libreoffice-')).meta_window;
+    }
+
+    // The office window on another monitor, as dragging it there leaves it.
+    ToMonitor(index) {
+        this.officeWindow().move_to_monitor(index);
     }
 
     Resize(width, height) {

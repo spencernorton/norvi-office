@@ -186,6 +186,9 @@ class NativeDesktopTests(unittest.TestCase):
                     preview_before[changed] = changed.read_bytes()
                 if args[0] == "gtk-update-icon-cache":
                     icon_refreshes.append(args[-1])
+                if args[-1] == "--prepare":
+                    prepared.append(Path(args[1]).name)
+                    return subprocess.CompletedProcess(args, 1)  # a failed refresh never fails the install
                 if args[0] in ("gio", "gsettings", "gnome-extensions", "libreoffice", "update-desktop-database", "gtk-update-icon-cache") or (args[0] == "desktop-file-validate" and not shutil.which(args[0])):
                     return subprocess.CompletedProcess(args, 0)
                 return run(args, **kwargs)
@@ -195,6 +198,7 @@ class NativeDesktopTests(unittest.TestCase):
 
             activation_calls = []
             icon_refreshes = []
+            prepared = []
             theme = data / "icons/hicolor"
             theme.mkdir(parents=True)
             (theme / "icon-theme.cache").write_bytes(b"existing user icon cache")
@@ -230,6 +234,7 @@ class NativeDesktopTests(unittest.TestCase):
                     motion_dir = data / "gnome-shell/extensions/norvi-office-motion@norvi.local"
                     self.assertEqual((motion_dir / "extension.js").read_text(), "// motion")
                     self.assertEqual(motion_calls, [True])
+                    self.assertEqual(prepared, ["launch.py"], "The first start after an update refreshes the profile")
                     fonts_conf = home / ".config/fontconfig/conf.d/30-norvi-office-fonts.conf"
                     self.assertEqual(fonts_conf.read_text(), "<fontconfig/>")
                     installed = target.read_text()

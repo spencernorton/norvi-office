@@ -113,8 +113,12 @@ gsettings set org.gnome.desktop.interface enable-animations "${LAB_ANIMATIONS:-f
 gsettings set org.gnome.desktop.interface enable-hot-corners false
 gsettings set org.gnome.desktop.interface cursor-blink false
 gsettings set org.gnome.desktop.wm.preferences button-layout ":minimize,maximize,close"
+gsettings set org.gnome.desktop.a11y.interface high-contrast "${LAB_CONTRAST:-false}"
+# LAB_MONITOR may name several monitors, side by side; LAB_SCALE gives each its scale, in the same order.
+monitors=()
+for monitor in ${LAB_MONITOR:-1440x900}; do monitors+=("--virtual-monitor=$monitor"); done
 NORVI_OFFICE_TEST_DIR="$LAB_DIR/shots" gnome-shell --wayland --headless \
-    --virtual-monitor="${LAB_MONITOR:-1440x900}" --wayland-display=norvi-lab --no-x11 >shell.log 2>&1 &
+    "${monitors[@]}" --wayland-display=norvi-lab --no-x11 >shell.log 2>&1 &
 shell=$!
 cleanup() {
     if [[ -f state/norvi-office/desktop/running.json ]]; then
@@ -141,6 +145,18 @@ for attempt in $(seq 1 150); do
     kill -0 "$shell"
     sleep 0.2
 done
-export WAYLAND_DISPLAY=norvi-lab GDK_BACKEND=wayland GDK_SCALE=1 GDK_DPI_SCALE=1
+export WAYLAND_DISPLAY=norvi-lab GDK_BACKEND=wayland
+if [[ -n ${LAB_SCALE:-} ]]; then
+    unset GDK_SCALE GDK_DPI_SCALE
+    layout=() index=0
+    for scale in $LAB_SCALE; do
+        layout+=(--logical-monitor --monitor "Meta-$index" --scale "$scale")
+        if [[ $index == 0 ]]; then layout+=(--primary); else layout+=(--right-of "Meta-$((index - 1))"); fi
+        index=$((index + 1))
+    done
+    gdctl set "${layout[@]}"
+else
+    export GDK_SCALE=1 GDK_DPI_SCALE=1
+fi
 export PYTHONPATH="$root/scripts:$root/norvi-office/experiments/native-header"
 /usr/bin/python3 "$@"

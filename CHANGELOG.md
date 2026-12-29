@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.8.1 — High contrast, updates and small repairs
+
+- **High contrast works.** With the desktop's high contrast on, Office now
+  keeps the desktop's own theme and colours. It used to force its dark theme,
+  which hid the text of coloured cells. Windows that are already open keep
+  their look until Office is closed.
+- **The first start after an update is as fast as any other.** The desktop
+  integration brings the profile up to date when it is installed; the first
+  start used to do it and took about 2.5 seconds longer. If a document is open
+  at that moment, the next start does it as before.
+- **Keep Office ready** also works when only Base has been opened so far.
+- Opening a second document no longer waits for the first one's window.
+- Duplicates (Calc, Data tab) and Change Master Page (Draw, Layout tab) have
+  icons, and the main menu's button keeps its rounded shape while open.
+
 ## 1.8.0 — Faster, cleaner starts
 
 - **Office opens sooner.** Timed side by side with 1.7.3 on the same machine,

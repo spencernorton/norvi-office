@@ -472,6 +472,14 @@ class IdleOfficeTests(unittest.TestCase):
                     run = on_main if outcome else (lambda *_arguments: (_ for _ in ()).throw(TimeoutError()))
                     with patch.object(launch, "connect", return_value=context):
                         self.assertFalse(launch.retire_idle(root, profile, {}, wait=0, run=run))
+            # High contrast was switched since this idle Office started: closed too, though nothing else changed.
+            states = [True, True, False]
+            context, calls, on_main = self.office()
+            with patch.object(launch, "presentation_revision", return_value="old"), \
+                    patch.object(launch.accents, "high_contrast", return_value=True), \
+                    patch.object(launch, "running", side_effect=lambda *_: states.pop(0) if len(states) > 1 else states[0]), \
+                    patch.object(launch, "connect", return_value=context):
+                self.assertTrue(launch.retire_idle(root, profile, {}, wait=5, run=on_main))
             # Up to date: never even connects.
             with patch.object(launch, "presentation_revision", return_value="old"), \
                     patch.object(launch, "running", return_value=True), \

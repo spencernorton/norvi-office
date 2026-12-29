@@ -99,7 +99,9 @@ desktop setting. At scale 2 the header's icons and window buttons are drawn at
 twice the size; they keep the scale the window opened with, and the glass header
 stays off at any scale but 1. The launcher runs the suite on the dark variant
 whatever the desktop's setting, so the light-desktop captures match the dark
-ones. Fractional scales and high contrast were not captured.
+ones. With the desktop's high contrast on, the launcher leaves out the suite's
+theme and stylesheet, and Office follows the desktop. A scale of 1.5 beside a
+monitor at 1, and three 3840 x 2160 monitors, were captured in the lab.
 
 ## Ribbon frame-ordering blocker
 

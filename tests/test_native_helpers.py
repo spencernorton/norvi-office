@@ -214,9 +214,77 @@ class NativeHelperTests(unittest.TestCase):
             self.assertFalse(launch.launch(launch.READY, [])["ready"])
             root = Path(directory, "norvi-office/desktop")
             root.mkdir(parents=True)
-            (root / "first-window.json").write_text("{}")
+            (root / "profile-ready.json").write_text("{}")
             self.assertFalse(launch.launch(launch.READY, [])["native"])
+            self.assertFalse(launch.launch(launch.PREPARE, [])["native"])
             spawn.assert_not_called()
+
+    def test_prepare_refreshes_the_profile_and_starts_nothing(self):
+        launch = runtime()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(launch.os.environ, {"XDG_STATE_HOME": directory, "GTK_THEME": "Inherited"}), \
+                patch.object(launch, "qualified", return_value=True), \
+                patch.object(launch, "retire_idle"), \
+                patch.object(launch.accents, "current", return_value="purple"), \
+                patch.object(launch, "initialize") as initialize, \
+                patch.object(launch, "running", return_value=False), \
+                patch.object(launch.subprocess, "Popen") as spawn:
+            root = Path(directory, "norvi-office/desktop")
+            root.mkdir(parents=True)
+            (root / "profile-ready.json").write_text("{}")
+            with patch.object(launch.accents, "high_contrast", return_value=False):
+                self.assertTrue(launch.launch(launch.PREPARE, [])["prepared"])
+            self.assertIn("dark", initialize.call_args.args[1]["GTK_THEME"])
+            # High contrast keeps the desktop's own theme: a forced dark one hid the text of coloured cells.
+            with patch.object(launch.accents, "high_contrast", return_value=True):
+                launch.launch(launch.PREPARE, [])
+            self.assertNotIn("GTK_THEME", initialize.call_args.args[1])
+            self.assertEqual(initialize.call_count, 2)
+            spawn.assert_not_called()
+
+    def test_a_running_office_is_never_started_a_second_time(self):
+        launch = runtime()
+        manager = SimpleNamespace(createInstanceWithContext=lambda _name, _context: None)
+        for marked, shown in ((True, None), (False, None), (False, "a Base window")):
+            with tempfile.TemporaryDirectory() as directory, \
+                    patch.dict(launch.os.environ, {"XDG_STATE_HOME": directory}), \
+                    patch.object(launch, "qualified", return_value=True), \
+                    patch.object(launch, "retire_idle"), \
+                    patch.object(launch.accents, "current", return_value="purple"), \
+                    patch.object(launch.accents, "high_contrast", return_value=False), \
+                    patch.object(launch, "initialize", return_value=Path(directory, "profile")), \
+                    patch.object(launch, "running", return_value=True), \
+                    patch.object(launch, "connect", return_value=SimpleNamespace(ServiceManager=manager)), \
+                    patch.object(launch, "ensure_helpers"), \
+                    patch.object(launch, "shown_frame", return_value=shown), \
+                    patch.object(launch, "wait_for_window") as wait, \
+                    patch.object(launch.subprocess, "Popen") as spawn:
+                root = Path(directory, "norvi-office/desktop")
+                root.mkdir(parents=True)
+                record = json.dumps({"pipe": "kept", "office_group": 7})
+                (root / "running.json").write_text(record)
+                if marked:
+                    (root / "first-window.json").write_text("{}")
+                self.assertTrue(launch.launch("calc", ["/tmp/plan.ods"])["reused"])
+                spawn.assert_called_once()
+                self.assertFalse([part for part in spawn.call_args.args[0] if part.startswith("--accept")])
+                self.assertEqual((root / "running.json").read_text(), record)
+                # Only an Office kept ready before its first window ever still gets that window's defaults.
+                self.assertEqual(wait.called, not marked and shown is None)
+
+    def test_a_refresh_never_waits_for_a_launch_in_progress(self):
+        launch = runtime()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(launch.os.environ, {"XDG_STATE_HOME": directory}), \
+                patch.object(launch, "qualified", return_value=True), \
+                patch.object(launch, "initialize") as initialize:
+            root = Path(directory, "norvi-office/desktop")
+            root.mkdir(parents=True)
+            (root / "profile-ready.json").write_text("{}")
+            with (root / "launch.lock").open("w") as held:
+                launch.fcntl.flock(held, launch.fcntl.LOCK_EX)
+                self.assertFalse(launch.launch(launch.PREPARE, [])["prepared"])
+            initialize.assert_not_called()
 
     def test_parallel_profiles_have_distinct_header_bus_names(self):
         launch = runtime()

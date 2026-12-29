@@ -10,7 +10,7 @@ import time
 import lab
 
 # Ribbon and header controls of a maximised 1440 px Calc window, relative to its frame.
-POPUPS = (("calc-menu", 1231, 23), ("calc-find", 1368, 146), ("calc-number", 797, 110),
+POPUPS = (("calc-menu", 1249, 23), ("calc-find", 1368, 146), ("calc-number", 797, 110),
           ("calc-font", 347, 110), ("calc-borders", 283, 147))
 
 
@@ -37,6 +37,8 @@ def main():
         for name, x, y in POPUPS:
             lab.click(left + x, top + y, settle=1.2)
             lab.capture(name)
+            if not any(item["type"] != 0 for item in lab.windows()):
+                raise AssertionError(f"{name}: no popup opened; the positions are those of a maximised 1440 px window")
             lab.call("Escape")
             time.sleep(0.6)
         dispatch(".uno:FormatCellDialog")

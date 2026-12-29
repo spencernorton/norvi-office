@@ -28,7 +28,9 @@ from calc_ribbon import prepare, preview_package, SHORTCUTS  # noqa: E402
 import accents  # noqa: E402
 
 APPS = ("writer", "calc", "impress", "draw", "base", "math", "startcenter")
-READY = "ready"  # not an application: the engine without a window, so that the first document opens faster
+# Not applications: the engine without a window, so that the first document opens faster, and an update's
+# refresh of the profile alone, so that the first start after it is not the slow one.
+READY, PREPARE = "ready", "prepare"
 
 
 def service_pipe(profile, stage="runtime"):
@@ -364,7 +366,8 @@ def running(root, profile):
 
 
 def retire_idle(root, profile, env, wait=15, run=None):
-    """Close an Office that is still running with no window open when an updated presentation is waiting.
+    """Close an Office that is still running with no window open when an updated presentation is waiting, or
+    when the desktop's high contrast was switched since it started.
 
     Office can outlive its last window, and a launch then reuses it: the refresh, which never touches a live
     profile, would wait for a restart nobody makes. With nothing open, closing it loses nothing, so this
@@ -373,8 +376,11 @@ def retire_idle(root, profile, env, wait=15, run=None):
     Office is too busy to run them, it is left alone too."""
     try:
         ready = json.loads((root / "profile-ready.json").read_text())
-        if not running(root, profile) or ready.get("presentation_revision") == presentation_revision(
-                env.get("NORVI_OFFICE_ACCENT") or accents.DEFAULT):
+        if not running(root, profile):
+            return False
+        started = json.loads((root / "running.json").read_text())
+        if started.get("contrast", False) == accents.high_contrast() and ready.get("presentation_revision") == \
+                presentation_revision(env.get("NORVI_OFFICE_ACCENT") or accents.DEFAULT):
             return False
         context = connect(json.loads((root / "running.json").read_text())["pipe"], profile)
         manager = context.ServiceManager
@@ -451,6 +457,20 @@ def shown_frame(desktop):
     return None
 
 
+def wait_for_window(root, context):
+    """Until Office shows a window, 20 s at most. A new profile's first one also gets its defaults."""
+    desktop = context.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", context)
+    first = not (root / "first-window.json").exists()
+    until = time.monotonic() + 20
+    while time.monotonic() < until:
+        frame = shown_frame(desktop)
+        if frame is not None and (not first or frame.getController() is not None):
+            if first:
+                first_window(root, context, frame)
+            return
+        time.sleep(.05)
+
+
 def first_window(root, context, frame):
     """Start a new profile without the side panel. Initial default only: later sidebar choices persist."""
     from actions import Status, on_main
@@ -489,15 +509,18 @@ def first_window(root, context, frame):
 
 def launch(app, files):
     root = state_root()
-    if app == READY and not (root / "first-window.json").exists():
-        return {"ready": False, "reason": "Office has not been opened yet"}  # its first window sets the defaults
+    if app in (READY, PREPARE) and not (root / "profile-ready.json").exists():
+        return {"ready": False, "reason": "Office has not been opened yet"}
     if not qualified():
-        if app != READY:
+        if app not in (READY, PREPARE):
             subprocess.Popen(command(app, files), start_new_session=True)
         return {"native": False, "reason": "unsupported engine or desktop"}
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / "launch.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | (fcntl.LOCK_NB if app == PREPARE else 0))
+        except BlockingIOError:
+            return {"prepared": False, "reason": "Office is starting, which does the same"}
         env = dict(os.environ)
         for key in ("NORVI_OFFICE_TEST_DIR", "GTK3_MODULES", "GTK_MODULES", "AT_SPI_BUS_ADDRESS"):
             env.pop(key, None)
@@ -505,7 +528,13 @@ def launch(app, files):
         # suite colours in step with later changes while Office runs.
         accent = accents.current()
         env.update(NORVI_OFFICE_SESSION_DIR=str(root), SAL_USE_VCLPLUGIN="gtk3", GDK_BACKEND="wayland",
-                   GTK_THEME=accents.theme(accent), NORVI_OFFICE_ACCENT=accent, NORVI_OFFICE_CALC_RIBBON="1")
+                   NORVI_OFFICE_ACCENT=accent, NORVI_OFFICE_CALC_RIBBON="1")
+        contrast = accents.high_contrast()
+        if contrast:
+            for key in ("GTK_THEME", "NORVI_OFFICE_STYLE"):
+                env.pop(key, None)
+        else:
+            env["GTK_THEME"] = accents.theme(accent)
         marker = root / "native-session.json"
         if not marker.exists():
             marker.write_text(json.dumps({"mode": "desktop", "token": secrets.token_hex(32)}) + "\n")
@@ -521,57 +550,58 @@ def launch(app, files):
             profile = initialize(root, env)
         finally:
             os.chdir(original)
+        if app == PREPARE:
+            return {"prepared": not running(root, profile)}  # an open document leaves it to the next start
         pipe = service_pipe(profile)
         env["NORVI_OFFICE_PROFILE_URI"] = profile.as_uri()
         env["NORVI_OFFICE_HEADER_BUS"] = service_bus(profile)
         env["GTK3_MODULES"] = str(HERE.parents[3] / "lib/x86_64-linux-gnu/norvi-office/libnorvi-office-header.so")
-        env["NORVI_OFFICE_STYLE"] = str(HEADER / "office.css")
+        if not contrast:
+            env["NORVI_OFFICE_STYLE"] = str(HEADER / "office.css")
         if running(root, profile):
             record = json.loads((root / "running.json").read_text())
             # A retained legacy runtime may have its older channel name. Verify
             # the actual service before restarting helpers or opening documents.
-            connect(record["pipe"], profile)
+            context = connect(record["pipe"], profile)
             env["NORVI_OFFICE_HEADER_BUS"] = record.get("bus", "dev.norvi.OfficeHeader.Desktop")
             ensure_helpers(root, record, env)
             if app == READY:
                 return {"native": True, "reused": True, "profile": str(profile)}
+            # An Office kept ready may show its very first window now; that one still gets the defaults.
+            shown = shown_frame(context.ServiceManager.createInstanceWithContext(
+                "com.sun.star.frame.Desktop", context)) if not (root / "first-window.json").exists() else None
             # It lives as long as a dialog it opens, so it must not hold the caller's output open.
             with (root / "office.log").open("a") as log:
                 subprocess.Popen(command(app, files, profile), env=env, stdout=log, stderr=subprocess.STDOUT,
                                  start_new_session=True)
-            return {"native": True, "reused": True, "profile": str(profile)}
-        if (root / "running.json").exists():
-            previous = json.loads((root / "running.json").read_text())
-            for role in ("broker", "geometry"):
-                try:
-                    if helper_alive(root, previous, role):
-                        os.kill(previous[role], signal.SIGTERM)
-                except (KeyError, FileNotFoundError, ProcessLookupError):
-                    pass
-        # Geometry receipts from earlier header builds: diagnostics nothing reads, one per window ever opened.
-        for receipt in root.glob("geometry-*.json"):
-            receipt.unlink(missing_ok=True)
-        with (root / "office.log").open("w") as log:
-            office = subprocess.Popen(command(app, files, profile, pipe), env=env, cwd=root,
-                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        result = {"native": True, "office_group": office.pid, "profile": str(profile), "pipe": pipe,
-                  "bus": env["NORVI_OFFICE_HEADER_BUS"]}
-        (root / "running.json").write_text(json.dumps(result) + "\n")
-        context = connect(pipe, profile)
-        ensure_helpers(root, result, env)
-        if app == READY:
-            return result
-        desktop = context.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", context)
-        first = not (root / "first-window.json").exists()
-        until = time.monotonic() + 20
-        while time.monotonic() < until:
-            frame = shown_frame(desktop)
-            if frame is not None and (not first or frame.getController() is not None):
-                if first:
-                    first_window(root, context, frame)
-                break
-            time.sleep(.05)
-        return result
+            result = {"native": True, "reused": True, "profile": str(profile)}
+            if (root / "first-window.json").exists() or shown:
+                return result
+        else:
+            if (root / "running.json").exists():
+                previous = json.loads((root / "running.json").read_text())
+                for role in ("broker", "geometry"):
+                    try:
+                        if helper_alive(root, previous, role):
+                            os.kill(previous[role], signal.SIGTERM)
+                    except (KeyError, FileNotFoundError, ProcessLookupError):
+                        pass
+            # Geometry receipts from earlier header builds: diagnostics nothing reads, one per window ever opened.
+            for receipt in root.glob("geometry-*.json"):
+                receipt.unlink(missing_ok=True)
+            with (root / "office.log").open("w") as log:
+                office = subprocess.Popen(command(app, files, profile, pipe), env=env, cwd=root,
+                                          stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            result = {"native": True, "office_group": office.pid, "profile": str(profile), "pipe": pipe,
+                      "bus": env["NORVI_OFFICE_HEADER_BUS"], "contrast": contrast}
+            (root / "running.json").write_text(json.dumps(result) + "\n")
+            context = connect(pipe, profile)
+            ensure_helpers(root, result, env)
+            if app == READY:
+                return result
+    # Without the lock: the next document need not wait for this one's window.
+    wait_for_window(root, context)
+    return result
 
 
 def main():
@@ -580,10 +610,11 @@ def main():
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--app", choices=APPS, default="startcenter")
     parser.add_argument("--ready", action="store_true", help="Start Office without a window")
+    parser.add_argument("--prepare", action="store_true", help="Bring the profile up to date without starting Office")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
-    if args.ready:
-        print(json.dumps(launch(READY, [])))
+    if args.ready or args.prepare:
+        print(json.dumps(launch(READY if args.ready else PREPARE, [])))
         return None
     if not args.worker:
         # The worker first: loading GTK for the prompt must not delay Office.

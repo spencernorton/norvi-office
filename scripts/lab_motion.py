@@ -18,7 +18,7 @@ import numpy
 from gi.repository import GdkPixbuf
 
 # Ribbon and header controls of a maximised 1440 px Calc window, relative to its frame.
-POPUPS = (("menu", 1231, 23), ("number", 797, 110), ("font", 347, 110), ("borders", 283, 147))
+POPUPS = (("menu", 1249, 23), ("number", 797, 110), ("font", 347, 110), ("borders", 283, 147))
 
 
 def popup_windows():
@@ -34,7 +34,10 @@ def popup(name, x, y, frames):
     for index in range(frames):
         lab.capture(f"{name}-seq-{chr(97 + index)}")
         shots.append(round(time.monotonic() - started, 2))
+    time.sleep(0.4)  # the click itself lands after 75 ms: an earlier Escape would come before the popup
     kinds = [(item["type"], item["app"], item["parent"], item["frame"]) for item in popup_windows()]
+    if not kinds:
+        raise AssertionError(f"{name}: no popup opened; the positions are those of a maximised 1440 px window")
     lab.call("Escape")
     time.sleep(0.8)
     trace = json.loads(lab.call("TraceStop")[0])

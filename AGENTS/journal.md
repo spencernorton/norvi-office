@@ -1,5 +1,18 @@
 # Journal
 
+## 2026-12-29 — 1.8.1: more displays, high contrast, the first start after an update
+- The lab can now show several monitors and scales: `LAB_MONITOR="3840x2160@120 3840x2160@120"` and
+  `LAB_SCALE="1.5 1"` (`gdctl`, one scale per monitor), and high contrast with `LAB_CONTRAST=true`. The driver
+  has `ToMonitor`. Checked: three 4K monitors at 120 Hz, 1.5 beside 1, 2x, a light desktop, high contrast.
+- Motion at 120 Hz: menus and popups 8 ms a frame, also over three 4K monitors. The opening fade 8 ms a frame at
+  1920 x 1080 and 14 to 24 ms at 4K, where each frame copies the whole window to the compositor.
+- High contrast: `GTK_THEME` and the suite sheet are left out when `high-contrast` is set at the start. LibreOffice
+  ignores cell backgrounds then and draws the text in its own colour, so a forced dark theme hid dark text.
+- Stylesheet cost at a start: none measurable (Calc), within the noise (Writer). Accessibility, which the lab
+  turns on, costs Calc about 0.27 s; a desktop without a screen reader does not pay it.
+- `launch.py --prepare` refreshes the profile and starts nothing; the integration runs it after an install.
+- `lab_motion.py` and `lab_states.py` had clicked beside the main menu since the gear moved in 1.6.1, without failing.
+
 ## 2026-12-28 — 1.8.0: start time, the opening animation and a full validation
 - The owner: validate the custom UI and its integration, then smooth animations and better load times.
 - Validation: every existing check, all ribbon tabs of the four ribbon modules, narrow windows, dialogs, side

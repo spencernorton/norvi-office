@@ -39,6 +39,20 @@ def current():
     return name if known(name) else DEFAULT
 
 
+def high_contrast():
+    """Whether the desktop asks for high contrast: the suite then keeps the desktop's own colours."""
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+    except (ImportError, ValueError):
+        return False
+    source = Gio.SettingsSchemaSource.get_default()
+    schema = source.lookup("org.gnome.desktop.a11y.interface", True) if source else None
+    return schema is not None and schema.has_key("high-contrast") and \
+        Gio.Settings.new("org.gnome.desktop.a11y.interface").get_boolean("high-contrast")
+
+
 def colours(name):
     """The accent's named colours, e.g. {"accent_icon": "#c1aaf3", ...}."""
     if not known(name):
