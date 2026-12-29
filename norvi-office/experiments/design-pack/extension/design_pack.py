@@ -9,6 +9,7 @@ never touches anything outside the profile LibreOffice is running with.
 
 Registered as the UNO service `dev.norvi.design.InstallJob` (Jobs.xcu).
 """
+from hashlib import sha256
 import os
 import shutil
 import sys
@@ -63,12 +64,25 @@ def install(ctx, install_autoformats=True):
             "fonts": copy_changed(os.path.join(ext, "fonts"), os.path.join(user, "fonts"),
                                   (".ttf", ".otf", ".ttc"))}
     if install_autoformats:
-        sys.path.insert(0, ext)
+        # Asking Calc which styles it has loads Calc, and adding one opens a hidden spreadsheet: together
+        # 0.4 s of every start. The stamp names the version whose styles this profile already received.
+        with open(os.path.join(ext, "table_styles.py"), "rb") as source:
+            version = sha256(source.read()).hexdigest()
+        stamp = os.path.join(user, "config", "norvi-table-styles")
         try:
-            import table_styles
-            done["autoformats"] = table_styles.install_calc_autoformats(ctx)
-        finally:
-            sys.path.remove(ext)
+            with open(stamp) as kept:
+                current = kept.read() == version and os.path.exists(os.path.join(user, "config", "autotbl.fmt"))
+        except OSError:
+            current = False
+        if not current:
+            sys.path.insert(0, ext)
+            try:
+                import table_styles
+                done["autoformats"] = table_styles.install_calc_autoformats(ctx)
+            finally:
+                sys.path.remove(ext)
+            with open(stamp, "w") as kept:
+                kept.write(version)
     return done
 
 

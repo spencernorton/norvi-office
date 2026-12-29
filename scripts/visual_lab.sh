@@ -74,6 +74,9 @@ PY
     export XDG_DATA_HOME="$output/data" XDG_CACHE_HOME="$output/cache" XDG_STATE_HOME="$output/state"
     export LAB_DIR="$output" LAB_STAGE="$stage" LIBGL_ALWAYS_SOFTWARE=1 GIO_USE_VFS=local
     unset DISPLAY WAYLAND_DISPLAY GSETTINGS_BACKEND
+    # Mesa for the lab's Shell: on a full NVIDIA card it aborts at start, and it would compete with the desktop.
+    mesa=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+    if [[ -f $mesa ]]; then export __EGL_VENDOR_LIBRARY_FILENAMES=$mesa; fi
     printf 'Visual lab: %s\n' "$output"
     status=0
     dbus-run-session -- bash "$root/scripts/visual_lab.sh" --inside "$scene" "$@" 2>"$output/session.log" || status=$?

@@ -179,6 +179,45 @@ class NativeHelperTests(unittest.TestCase):
             helpers.assert_not_called()
             spawn.assert_not_called()
 
+    def test_versions_are_asked_once_per_engine_and_shell_build(self):
+        launch = runtime()
+        with tempfile.TemporaryDirectory() as directory:
+            engine, shell = Path(directory, "engine"), Path(directory, "shell")
+            engine.write_text("1")
+            shell.write_text("1")
+            replies = {"libreoffice": "LibreOffice 26.2 620\n", "gnome-shell": "GNOME Shell 50.1\n"}
+            with patch.dict(launch.os.environ, {"XDG_STATE_HOME": str(Path(directory, "state"))}), \
+                    patch.object(launch, "ENGINE", (engine, shell)), \
+                    patch.object(launch.subprocess, "check_output", side_effect=lambda args, **_: replies[args[0]]) as ask:
+                self.assertEqual(launch.versions(), ("26.2", "50"))
+                self.assertEqual(launch.versions(), ("26.2", "50"))
+                self.assertEqual(ask.call_count, 2)
+                # A package update replaces the file: the new engine is asked, never assumed.
+                replies["libreoffice"] = "LibreOffice 26.8 1\n"
+                engine.write_text("22")
+                self.assertEqual(launch.versions(), ("26.8", "50"))
+                (launch.state_root() / "engine.json").write_text("[]")
+                self.assertEqual(launch.versions(), ("26.8", "50"))
+                engine.unlink()
+                before = ask.call_count
+                launch.versions()
+                self.assertEqual(ask.call_count, before + 2, "An engine we cannot see is asked every time")
+
+    def test_ready_starts_the_engine_without_a_window_once_office_was_used(self):
+        launch = runtime()
+        self.assertIn("--nodefault", launch.command(launch.READY, []))
+        self.assertNotIn("--ready", launch.command(launch.READY, []))
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(launch.os.environ, {"XDG_STATE_HOME": directory}), \
+                patch.object(launch, "qualified", return_value=False), \
+                patch.object(launch.subprocess, "Popen") as spawn:
+            self.assertFalse(launch.launch(launch.READY, [])["ready"])
+            root = Path(directory, "norvi-office/desktop")
+            root.mkdir(parents=True)
+            (root / "first-window.json").write_text("{}")
+            self.assertFalse(launch.launch(launch.READY, [])["native"])
+            spawn.assert_not_called()
+
     def test_parallel_profiles_have_distinct_header_bus_names(self):
         launch = runtime()
         first = launch.service_bus(Path("/tmp/first-profile"))

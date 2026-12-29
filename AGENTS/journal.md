@@ -1,5 +1,38 @@
 # Journal
 
+## 2026-12-28 — 1.8.0: start time, the opening animation and a full validation
+- The owner: validate the custom UI and its integration, then smooth animations and better load times.
+- Validation: every existing check, all ribbon tabs of the four ribbon modules, narrow windows, dialogs, side
+  panels, two documents, accents and all settings sections. The faults it found are in the changelog. Left as
+  they are: F10 then one Escape leaves the focus on the menu button, which is the way into the header for Tab;
+  "Duplicates" (Calc) and "Change Master Page" (Draw) have no icon in the Sifr theme.
+- `scripts/lab_launch.py` times a start. Compare two trees in labs that run at the same time: the host's load
+  changes every number. Two more traps: a killed Office leaves document locks and recovery data, so the next
+  start asks a question instead of loading and looks fast; and the main thread pauses in the middle of a
+  start, so "idle" needs 0.7 s of quiet. Medians of five, 1.7.3 against 1.8.0, window / settled in ms:
+  Calc first 1772/4172 to 1113/3580, second 697/2065 to 316/1773; Writer first 1871/4603 to 1014/3710, second
+  723/2715 to 346/2316.
+- What is left: Calc's window comes about 0.1 s later than without our package. The rest is the engine:
+  `oosplash` runs Java once through `javaldx` (needed by Base), the menu bar, the ribbon, and the thumbnail for
+  the recent documents list.
+- The start job (`design_pack.py`) loaded Calc and opened a hidden spreadsheet at every start to ask which
+  table styles exist. A stamp in the profile's `config` folder names the version already installed; it also
+  means that a style the user deletes stays deleted.
+- Reveal (`header.c`): LibreOffice's idle work runs at `G_PRIORITY_LOW`, so a source below it first runs right
+  after the last full paint once the document's title is set. A cover painted over the body costs one blend a
+  frame; `gtk_widget_set_opacity` on the body composites the window twice.
+- The prompt faded by tick callback. A window covered by another gets no frame callbacks, so the fade-out never
+  ended. The Shell already fades it both ways. Do not delay it: a prompt that opens after Office's window takes
+  the keyboard from it. The launcher waited for `getCurrentComponent()`, which is empty then and for the start
+  centre; it now looks for a visible frame.
+- The heap corruption the lab hit now and then ("realloc(): invalid pointer"): a core dump shows the crash in
+  GTK on a UNO bridge thread, inside `lab.stop()`'s `close()`, while the main thread waits for LibreOffice's
+  lock. Our plain GLib timeout, D-Bus replies and GSettings callback ran GTK code without that lock. They
+  now take it (`gdk_threads_*`, which LibreOffice points at its own mutex), and the lab closes documents on the
+  main thread. That this was the cause is an inference: the crash was too rare to count before and after (0
+  in 10 each), so `test_lifecycle.c` checks the rule instead.
+- The lab's Shell runs on Mesa where it is installed: with the NVIDIA card's memory full it aborted at start.
+
 ## 2026-12-28 — 1.7.3: readable links, Save As names, format rows
 - The owner: "the text is white by default" in Calc, and typing after Save As went into the search box.
 - White text: the cells held links pasted from a web page. Calc and the drawing modules draw a URL field in

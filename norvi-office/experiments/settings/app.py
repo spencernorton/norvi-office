@@ -36,6 +36,17 @@ HOME = pwd.getpwuid(os.getuid()).pw_dir
 STATE_HOME = Path(os.environ.get("XDG_STATE_HOME") or Path(HOME, ".local/state"))
 STATE = STATE_HOME / "norvi-office/settings.json"
 RUNNING = STATE_HOME / "norvi-office/desktop/running.json"
+# The launcher the desktop integration installs; its path stays the same across updates.
+LAUNCHER = Path(HOME, ".local/bin/norvi-office")
+AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path(HOME, ".config")) / "autostart/norvi-office-ready.desktop"
+READY_ENTRY = f"""[Desktop Entry]
+Type=Application
+Name=Office, ready in the background
+Exec="{LAUNCHER}" --ready
+TryExec={LAUNCHER}
+NoDisplay=true
+X-GNOME-Autostart-Delay=10
+"""
 # Office Settings opens over a document. Desktop glass blurs only the wallpaper, so a see-through window
 # would show the document's text sharp under every row: this window stays opaque, like a dialog sheet. It
 # outranks a desktop stylesheet that makes windows glass, so the provider sits one step above the user's.
@@ -156,6 +167,7 @@ class SettingsWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title="Office Settings")
         self.add_css_class("norvi-office-settings")
         self.set_default_size(1120, 800)
+        self.set_size_request(500, 360)  # narrower, the choices on the right are cut to a letter
         self.office = office
         self.preview = isinstance(office, Snapshot)
         self.rows = []      # (category, group, setting, row), in display order, for search
@@ -370,6 +382,13 @@ class SettingsWindow(Adw.ApplicationWindow):
         row.connect("notify::active", lambda r, _p: self.set_motion(r.get_active()))
         return row
 
+    def row_ready(self, setting):
+        row = Adw.SwitchRow(title=setting.label, subtitle=setting.subtitle)
+        self.readable(row, LAUNCHER.is_file())
+        row.set_active(AUTOSTART.is_file())
+        row.connect("notify::active", lambda r, _p: self.set_ready(r.get_active()))
+        return row
+
     def row_tidy(self, setting):
         row = Adw.SwitchRow(title=setting.label, subtitle=setting.subtitle)
         try:
@@ -382,7 +401,7 @@ class SettingsWindow(Adw.ApplicationWindow):
 
     def row_agent_mode(self, setting):
         row = Adw.ActionRow(title=setting.label)
-        toggles = Adw.ToggleGroup(valign=Gtk.Align.CENTER)
+        toggles = Adw.ToggleGroup(valign=Gtk.Align.CENTER, can_shrink=False)
         for name, label in (("ask", "Ask first"), ("allow", "All documents"), ("off", "Off")):
             toggles.add(Adw.Toggle(name=name, label=label))
         row.add_suffix(toggles)
@@ -490,7 +509,8 @@ class SettingsWindow(Adw.ApplicationWindow):
 
     def motion_enabled(self):
         try:
-            return motion_extension() in Gio.Settings.new("org.gnome.shell").get_strv("enabled-extensions")
+            shell, uuid = Gio.Settings.new("org.gnome.shell"), motion_extension()
+            return uuid in shell.get_strv("enabled-extensions") and uuid not in shell.get_strv("disabled-extensions")
         except Exception:
             return False
 
@@ -503,6 +523,19 @@ class SettingsWindow(Adw.ApplicationWindow):
                            check=True, capture_output=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             self.toast("The desktop did not accept the motion setting")
+
+    def set_ready(self, active):
+        if self.preview:
+            self.toast("Preview: the login setting was not changed")
+            return
+        try:
+            if active:
+                AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+                AUTOSTART.write_text(READY_ENTRY)
+            else:
+                AUTOSTART.unlink(missing_ok=True)
+        except OSError as error:
+            self.toast(f"The login setting was not changed: {error.strerror}")
 
     # ------------------------------------------------------------------ agents
 

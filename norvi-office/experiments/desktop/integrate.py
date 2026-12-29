@@ -104,8 +104,13 @@ def locations():
     return home, data, data / "norvi-office/native-host"
 
 
-def enabled():
-    return ast.literal_eval(subprocess.check_output(["gsettings", "get", "org.gnome.shell", "enabled-extensions"], text=True).replace("@as ", ""))
+def enabled(key="enabled-extensions"):
+    return ast.literal_eval(subprocess.check_output(["gsettings", "get", "org.gnome.shell", key], text=True).replace("@as ", ""))
+
+
+def switched_off(uuid):
+    """The user's own switch: the Shell keeps an extension in this list off whatever the other list says."""
+    return uuid in enabled("disabled-extensions")
 
 
 def activation(add, uuid=UUID):
@@ -271,6 +276,7 @@ def install(candidate, desktop_shortcuts=True):
         activation(False)
         if motion_destination.is_dir():
             activation(True, MOTION_UUID)
+            motion_on = not switched_off(MOTION_UUID)
         subprocess.run(["update-desktop-database", str(data / "applications")], check=True)
         refresh_icons(data)
     except Exception:
@@ -291,7 +297,8 @@ def install(candidate, desktop_shortcuts=True):
         raise
     print("Installed direct Office desktop launchers. Experimental compositor effects remain disabled.")
     if motion_destination.is_dir():
-        print("Enabled Office motion; the Shell loads it at your next login.")
+        print("Enabled Office motion; the Shell loads it at your next login." if motion_on else
+              "Office motion stays off, as you left it. Office Settings > Appearance turns it on.")
     print("Original LibreOffice profile retained. Undo: norvi-office-native-uninstall")
 
 
@@ -352,10 +359,15 @@ def uninstall():
             deleted.add(target)
         elif target.is_symlink() or not target.is_file() or sha(target) != record["sha256"]:
             raise ValueError(f"A managed file changed; preserved all files: {target.name}")
+    motion_off = switched_off(MOTION_UUID)
     for uuid in (UUID, MOTION_UUID):
         subprocess.run(["gnome-extensions", "disable", uuid], check=False, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
         activation(False, uuid)
+    if not motion_off:
+        # The command above also records motion as switched off by the user; an upgrade must not find that.
+        values = [item for item in enabled("disabled-extensions") if item != MOTION_UUID]
+        subprocess.run(["gsettings", "set", "org.gnome.shell", "disabled-extensions", repr(values)], check=True)
     for record in manifest["files"]:
         target = Path(record["path"])
         if target in deleted:

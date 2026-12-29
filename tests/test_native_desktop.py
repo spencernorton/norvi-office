@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import importlib.util
 import json
@@ -89,6 +90,7 @@ class NativeDesktopTests(unittest.TestCase):
                        {"path": str(kept), "backup": "1", "sha256": installer.sha(kept)}]
             (state / "manifest.json").write_text(json.dumps({"files": records}))
             with patch.object(installer, "locations", return_value=(home, data, state)), \
+                    patch.object(installer, "enabled", return_value=[]), \
                     patch.object(installer, "activation") as activate, \
                     patch.object(installer.subprocess, "run") as run:
                 # A dangling symlink is a replacement, not a deletion.
@@ -184,7 +186,7 @@ class NativeDesktopTests(unittest.TestCase):
                     preview_before[changed] = changed.read_bytes()
                 if args[0] == "gtk-update-icon-cache":
                     icon_refreshes.append(args[-1])
-                if args[0] in ("gio", "gnome-extensions", "libreoffice", "update-desktop-database", "gtk-update-icon-cache") or (args[0] == "desktop-file-validate" and not shutil.which(args[0])):
+                if args[0] in ("gio", "gsettings", "gnome-extensions", "libreoffice", "update-desktop-database", "gtk-update-icon-cache") or (args[0] == "desktop-file-validate" and not shutil.which(args[0])):
                     return subprocess.CompletedProcess(args, 0)
                 return run(args, **kwargs)
 
@@ -216,6 +218,7 @@ class NativeDesktopTests(unittest.TestCase):
                     patch.dict(installer.os.environ, {"XDG_CONFIG_HOME": str(home / ".config")}), \
                     patch.object(installer.subprocess, "run", side_effect=commands), \
                     patch.object(installer.subprocess, "check_output", side_effect=outputs), \
+                    patch.object(installer, "enabled", return_value=[]), \
                     patch.object(installer, "activation", side_effect=activate):
                 if fail:
                     with self.assertRaises(ValueError):
@@ -289,6 +292,32 @@ class NativeDesktopTests(unittest.TestCase):
             self.assertEqual({path: path.read_bytes() for path in preview_paths}, preview_before)
             self.assertEqual(preview_document.read_bytes(), b"preview document must survive")
             self.assertEqual(json.loads(preview_manifest.read_text())["files"], preview_records)
+
+    def test_an_upgrade_keeps_the_motion_choice(self):
+        spec = importlib.util.spec_from_file_location("motion_choice", ROOT / "norvi-office/experiments/desktop/integrate.py")
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        lists = {"enabled-extensions": ["other@x", installer.MOTION_UUID], "disabled-extensions": ["off@x"]}
+
+        def run(args, **_kwargs):
+            if args[0] == "gsettings":
+                lists[args[3]] = ast.literal_eval(args[4])
+            elif args[:2] == ["gnome-extensions", "disable"]:
+                lists["enabled-extensions"] = [item for item in lists["enabled-extensions"] if item != args[2]]
+                lists["disabled-extensions"].append(args[2])
+        for off in (False, True):
+            if off:
+                run(["gnome-extensions", "disable", installer.MOTION_UUID])
+            with tempfile.TemporaryDirectory() as directory, \
+                    patch.object(installer, "enabled", side_effect=lambda key="enabled-extensions": list(lists[key])), \
+                    patch.object(installer.subprocess, "run", side_effect=run), \
+                    patch.object(installer, "locations", return_value=(None, Path(directory), Path(directory, "state"))):
+                Path(directory, "state").mkdir()
+                Path(directory, "state/manifest.json").write_text('{"files": []}')
+                installer.uninstall()
+                installer.activation(True, installer.MOTION_UUID)  # the next version's install
+                self.assertEqual(installer.switched_off(installer.MOTION_UUID), off)
+        self.assertIn("off@x", lists["disabled-extensions"])
 
     def exercise_refresh(self, installer, state, target, installed, desktop_shortcuts):
         """An integration installed before this change is updated in place and still uninstalls."""

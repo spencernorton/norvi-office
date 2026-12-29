@@ -19,7 +19,7 @@ cc -std=c11 -Wall -Wextra -Werror -O2 "$root/test_menu.c" -o "$output/test-menu"
 "$output/test-menu"
 cc -std=c11 -Wall -Wextra -Werror -O2 "$root/test_lifecycle.c" -o "$output/test-lifecycle" \
     $(pkg-config --cflags --libs gtk+-3.0 gmodule-2.0)
-NO_AT_BRIDGE=1 G_DEBUG=fatal-criticals xvfb-run -a "$output/test-lifecycle"
+NO_AT_BRIDGE=1 G_DEBUG=fatal-criticals xvfb-run -a dbus-run-session -- "$output/test-lifecycle"
 cc -std=c11 -Wall -Wextra -Werror -O2 "$root/test_save_name.c" -o "$output/test-save-name" \
     $(pkg-config --cflags --libs gtk+-3.0 gmodule-2.0)
 NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory xvfb-run -a "$output/test-save-name"

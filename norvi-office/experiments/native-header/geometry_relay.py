@@ -13,6 +13,7 @@ EVENTS = ("object:bounds-changed", "object:children-changed", "object:state-chan
 # Listening for layout events makes every application on the accessibility bus send them, and a resize
 # moves every widget: listen only while the Shell side of the glass experiment is there to read reports.
 relay = {"listener": None, "timer": 0}
+loop = GLib.MainLoop()
 
 
 def reader_present():
@@ -24,6 +25,18 @@ def reader_present():
     except GLib.Error:
         return False
     return '<node name="OfficeGeometry"' in reply.unpack()[0]
+
+
+def suite_gone():
+    """Whether the Office this helper was started for has ended, read from the launcher's record."""
+    try:
+        record = json.loads(Path(os.environ["NORVI_OFFICE_SESSION_DIR"], "running.json").read_text())
+        return f"--accept=pipe,name={record['pipe']};urp;".encode() not in \
+            Path(f"/proc/{record['office_group']}/cmdline").read_bytes().split(b"\0")
+    except (FileNotFoundError, ProcessLookupError):
+        return "NORVI_OFFICE_SESSION_DIR" in os.environ
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
 
 
 def start():
@@ -46,6 +59,9 @@ def stop():
 
 
 def watch():
+    if suite_gone():
+        loop.quit()
+        return GLib.SOURCE_REMOVE
     if reader_present():
         start()
     else:
@@ -139,4 +155,4 @@ if __name__ == "__main__":
     Atspi.set_timeout(100, 100)
     watch()
     GLib.timeout_add_seconds(10, watch)
-    GLib.MainLoop().run()
+    loop.run()

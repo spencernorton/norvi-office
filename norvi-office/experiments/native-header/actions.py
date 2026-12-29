@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 
 from com.sun.star.awt import XCallback
 from com.sun.star.frame import XStatusListener
-from com.sun.star.lang import XEventListener
+from com.sun.star.lang import IndexOutOfBoundsException, XEventListener
 from gi.repository import Gio, GLib
 
 from routing import COMMANDS, matching_frame, uses_pipe
@@ -196,7 +196,10 @@ class Broker:
             return None
         key = (pid, identity)
         collection = self.desktop.getFrames()
-        frames = [collection.getByIndex(i) for i in range(collection.getCount())]
+        try:
+            frames = [collection.getByIndex(i) for i in range(collection.getCount())]
+        except IndexOutOfBoundsException:
+            return None  # a window closed while they were counted; the header asks again
         frame = matching_frame(frames, handle)
         if key in self.bindings:
             return frame if frame is not None and frame == self.bindings[key] else None

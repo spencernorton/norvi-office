@@ -1,7 +1,10 @@
 """Work that used to run on every frame of a window resize, and must not."""
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -39,6 +42,27 @@ class RelayTests(unittest.TestCase):
         self.timers.start()
         self.addCleanup(self.atspi.stop)
         self.addCleanup(self.timers.stop)
+
+    def test_the_relay_ends_with_its_office(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(self.relay.os.environ, {"NORVI_OFFICE_SESSION_DIR": directory}):
+            office = subprocess.Popen(["sleep", "30"])
+            record = Path(directory, "running.json")
+            try:
+                # Another process under a reused number is not our Office.
+                record.write_text(json.dumps({"office_group": office.pid, "pipe": "norvi"}))
+                self.assertTrue(self.relay.suite_gone())
+            finally:
+                office.kill()
+                office.wait()
+            self.assertTrue(self.relay.suite_gone())
+            with patch.object(self.relay.Path, "read_bytes", return_value=b"soffice\0--accept=pipe,name=norvi;urp;\0"):
+                self.assertFalse(self.relay.suite_gone())
+                with patch.object(self.relay, "reader_present", return_value=False):
+                    self.assertTrue(self.relay.watch())
+            with patch.object(self.relay.loop, "quit") as quit_loop:
+                self.assertFalse(self.relay.watch())
+            quit_loop.assert_called_once_with()
 
     def test_the_relay_listens_only_while_its_reader_is_there(self):
         with patch.object(self.relay, "reader_present", return_value=False):

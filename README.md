@@ -92,6 +92,8 @@ real document paths/URLs from the normal suite shortcuts and file associations.
 A separate persistent Norvi profile retains its settings across launches;
 the original LibreOffice profile is preserved. The shared native command broker
 routes each header to its own frame when several documents or modules are open.
+Office Settings > General can keep Office ready: it then starts at login without
+a window, and the first document opens as fast as a second one.
 When that profile is closed, a presentation update replaces its owned
 extension package, retaining a backup, and the ribbon layouts this runtime
 wrote itself. A layout the user changed, settings and documents are kept.
