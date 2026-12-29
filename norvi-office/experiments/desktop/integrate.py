@@ -295,6 +295,11 @@ def install(candidate, desktop_shortcuts=True):
         refresh_icons(data)
         shutil.rmtree(state)
         raise
+    # Refresh an existing profile now, so that the first start after an update is as fast as any other. Office
+    # does it at that start when this fails or a document is open. No time limit here: each step has its own,
+    # and stopping it half-way would keep it from putting the previous package back.
+    subprocess.run(["/usr/bin/python3", str(launch), "--prepare"], check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print("Installed direct Office desktop launchers. Experimental compositor effects remain disabled.")
     if motion_destination.is_dir():
         print("Enabled Office motion; the Shell loads it at your next login." if motion_on else

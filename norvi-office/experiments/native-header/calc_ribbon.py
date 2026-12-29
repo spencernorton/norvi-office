@@ -158,6 +158,8 @@ ICONS = {
     "presentationcurrentslide": ("M3 3h18v14H3ZM9 7l7 3-7 3ZM12 17v4M7 21h10", "#c1aaf3"),
     "insertslide": ("M3 4h18v12H3Zm3 4h9m-9 4h5m6 4v6m-3-3h6", "#f2eff8"),
     "duplicateslide": ("M8 8h13v13H8ZM4 16H3V3h13v1M11 12h7m-7 4h4", "#f2eff8"),
+    "drawinglayout": ("M4 3h16v18H4ZM4 8h16M9.5 8v13", "#f2eff8"),
+    "handleduplicaterecords": ("M8 8h13v13H8ZM4 16H3V3h13v1M11.5 14.5h6", "#f2eff8"),
     "importslidefromfile": ("M3 3h11l4 4v6M3 3v15h7M14 3v5h4m-2 9H9m3-3-3 3 3 3m4-6h5v8h-5", "#f2eff8"),
     "photoalbumdialog": ("M6 3h15v18H6ZM3 6h3m-3 6h3m-3 6h3m3-10h9v9H9Zm0 6 3-3 3 3 2-2", "#f2eff8"),
     "fontworkgalleryfloater": ("M3 19 8 6l5 13M5 14h6m3-7 2 12 3-9 2 9M3 4c5-3 13-3 18 0", "#f2eff8"),

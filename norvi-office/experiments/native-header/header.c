@@ -1004,7 +1004,8 @@ static gboolean refresh(gpointer data) {
     g_autoptr(GObject) actions_owner = G_IS_ACTION_GROUP(borrowed_actions) ?
         G_OBJECT(g_object_ref(borrowed_actions)) : NULL;
     GActionGroup *actions = actions_owner ? G_ACTION_GROUP(actions_owner) : NULL;
-    if (model && actions && g_menu_model_get_n_items(model) > 0 && header_call_live(&call)) {
+    /* The menu can wait until the document is on screen. */
+    if (!header->reveal_quiet && model && actions && g_menu_model_get_n_items(model) > 0 && header_call_live(&call)) {
         g_autoptr(GMenu) flat = g_menu_new();
         g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
         GString *signature = g_string_new(NULL);
