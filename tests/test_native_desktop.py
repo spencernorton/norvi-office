@@ -186,7 +186,7 @@ class NativeDesktopTests(unittest.TestCase):
                     preview_before[changed] = changed.read_bytes()
                 if args[0] == "gtk-update-icon-cache":
                     icon_refreshes.append(args[-1])
-                if args[0] in ("gio", "gnome-extensions", "libreoffice", "update-desktop-database", "gtk-update-icon-cache") or (args[0] == "desktop-file-validate" and not shutil.which(args[0])):
+                if args[0] in ("gio", "gsettings", "gnome-extensions", "libreoffice", "update-desktop-database", "gtk-update-icon-cache") or (args[0] == "desktop-file-validate" and not shutil.which(args[0])):
                     return subprocess.CompletedProcess(args, 0)
                 return run(args, **kwargs)
 
