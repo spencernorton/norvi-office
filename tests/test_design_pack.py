@@ -7,7 +7,9 @@ import re
 import shutil
 import sys
 import tempfile
+import types
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from zipfile import ZipFile
@@ -300,6 +302,37 @@ class BuildTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             fetch.verify("x", b"abc", "0" * 64)
         fetch.verify("x", b"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+
+class InstallJobTests(unittest.TestCase):
+    def test_table_styles_are_installed_once_per_version(self):
+        stubs = {name: types.ModuleType(name) for name in (
+            "uno", "unohelper", "com", "com.sun", "com.sun.star", "com.sun.star.task", "table_styles")}
+        stubs["unohelper"].Base = type("Base", (), {})
+        stubs["unohelper"].ImplementationHelper = lambda: types.SimpleNamespace(addImplementation=lambda *_: None)
+        stubs["com.sun.star.task"].XJob = type("XJob", (), {})
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, stubs):
+            job = load("install_job", PACK / "extension/design_pack.py")
+            extension, user = Path(directory, "extension"), Path(directory, "user")
+            (user / "config").mkdir(parents=True)
+            extension.mkdir()
+            (extension / "table_styles.py").write_text("version = 1\n")
+            installed = []
+
+            def install(_ctx):
+                installed.append(1)
+                (user / "config/autotbl.fmt").write_text("styles")
+                return ["Norvi"]
+            stubs["table_styles"].install_calc_autoformats = install
+            with patch.object(job, "extension_dir", return_value=str(extension)), \
+                    patch.object(job, "profile_user_dir", return_value=str(user)):
+                self.assertEqual(job.install(None)["autoformats"], ["Norvi"])
+                self.assertNotIn("autoformats", job.install(None), "A start opened the hidden spreadsheet again")
+                (extension / "table_styles.py").write_text("version = 2\n")
+                job.install(None)
+                (user / "config/autotbl.fmt").unlink()
+                job.install(None)
+            self.assertEqual(len(installed), 3)
 
 
 @unittest.skipUnless(shutil.which("soffice") and shutil.which("unopkg") and not os.environ.get("NORVI_SKIP_LO"),

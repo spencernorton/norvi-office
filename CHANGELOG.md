@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.8.0 — Faster, cleaner starts
+
+- **Office opens sooner.** Timed side by side with 1.7.3 on the same machine,
+  the first window appears after about 60 % of the time and a second
+  document's after about half; the whole start is 14 to 19 % shorter. The
+  launcher starts Office before it loads its own loading prompt, remembers the
+  engine's version until a package update and no longer unpacks the icon theme
+  on every launch. The design pack's start job opened a hidden spreadsheet at
+  each start to look for its table styles; it now does so once per version.
+- **No half-drawn window.** LibreOffice shows its window first and then loads
+  and paints in steps, with font boxes floating over the page before the
+  ribbon arrives. The window now opens plain and the finished document fades
+  in once. A slow load shows its progress after two seconds. With the
+  desktop's animations off there is no fade.
+- **Keep Office ready** (Office Settings > General) starts Office at login
+  without a window, so the first document opens as fast as a second one. It
+  is off by default and uses about 160 MB.
+- **The loading prompt closes.** Behind a maximised window it never finished
+  fading out, stayed open and kept its launcher running; with the start centre,
+  or a question such as the text import dialog, it stayed for 20 seconds.
+- **An update no longer switches Office motion off.** Your choice is kept, and
+  Office Settings shows the state the desktop really uses. If an earlier
+  update switched it off, turn on Smooth motion once in Office Settings >
+  Appearance.
+- **The header is steadier and works from the keyboard.** Its buttons no
+  longer switch off and on in the background. From the main menu (F10, then
+  Escape), Tab and Shift+Tab reach every button.
+- **Fixed a rare crash** when another program closed a document while the
+  header was updating itself.
+- Helper processes end with Office, opening a file that asks a question no
+  longer blocks the program that opened it, and Office Settings keeps a width
+  at which every choice can be read.
+
 ## 1.7.3 — Readable links and Save As names
 
 - **Links in cells and slides are readable on a dark desktop.** LibreOffice

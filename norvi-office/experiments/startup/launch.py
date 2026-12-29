@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Launch an isolated Office profile with a small native startup prompt."""
 import argparse
+import json
 import os
 import re
 from pathlib import Path
@@ -19,7 +20,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Atk, Atspi, Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 APPS = ("writer", "calc", "impress", "draw", "base", "math", "startcenter")
-SHOW_AFTER = 0.15
+SHOW_AFTER = 0.15  # before Office's own window: one that opens after it would take the keyboard from it
 GIVE_UP_AFTER = 8
 ICON = Path(__file__).resolve().parent / "assets" / "office.png"
 CSS = b"""
@@ -72,36 +73,6 @@ def animate(indicator):
     indicator.add_tick_callback(tick)
 
 
-FADE_IN_MS = 120
-FADE_OUT_MS = 160
-
-
-def fade(window, start, end, milliseconds, done=None):
-    """Ease the prompt's opacity. With desktop animations off it jumps to the end."""
-    if not window.get_settings().get_property("gtk-enable-animations") or not window.get_realized():
-        window.set_opacity(end)
-        if done:
-            done()
-        return
-    origin = None
-    window.set_opacity(start)
-
-    def tick(_widget, clock):
-        nonlocal origin
-        now = clock.get_frame_time()
-        origin = now if origin is None else origin
-        progress = min(1.0, (now - origin) / (milliseconds * 1000))
-        eased = 1 - (1 - progress) ** 3
-        window.set_opacity(start + (end - start) * eased)
-        if progress >= 1.0:
-            if done:
-                done()
-            return GLib.SOURCE_REMOVE
-        return GLib.SOURCE_CONTINUE
-
-    window.add_tick_callback(tick)
-
-
 def make_window():
     window = Gtk.Window(title="office", decorated=False, resizable=False)
     window.set_type_hint(Gdk.WindowTypeHint.SPLASHSCREEN)
@@ -138,7 +109,16 @@ def make_window():
     return window
 
 
-def office_ready(group, allow_startcenter=False):
+def office_groups(group, record):
+    """The process groups to look for: the command's own, and the Office the desktop launcher recorded, which
+    runs in a session of its own."""
+    try:
+        return {group, json.loads(Path(record).read_text())["office_group"]}
+    except (KeyError, OSError, TypeError, ValueError):
+        return {group}
+
+
+def office_ready(groups, allow_startcenter=False):
     desktop = Atspi.get_desktop(0)
     if desktop is None:
         return False
@@ -147,7 +127,7 @@ def office_ready(group, allow_startcenter=False):
         if app is None or app.get_name() != "soffice":
             continue
         try:
-            if os.getpgid(app.get_process_id()) != group:
+            if os.getpgid(app.get_process_id()) not in groups:
                 continue
         except ProcessLookupError:
             continue
@@ -166,13 +146,13 @@ def office_ready(group, allow_startcenter=False):
     return False
 
 
-def readiness_probe(group, allow_startcenter=False):
+def readiness_probe(group, allow_startcenter=False, record=""):
     # AT-SPI calls can block. Keep them out of the animated GTK process.
     Atspi.set_timeout(75, 75)
     until = monotonic() + GIVE_UP_AFTER
     while monotonic() < until:
         try:
-            if office_ready(group, allow_startcenter):
+            if office_ready(office_groups(group, record), allow_startcenter):
                 return 0
         except GLib.Error:
             pass
@@ -181,36 +161,30 @@ def readiness_probe(group, allow_startcenter=False):
 
 
 def launch(command, allow_startcenter=False):
-    child = subprocess.Popen(command, start_new_session=True)
+    return show_until_ready(subprocess.Popen(command, start_new_session=True), allow_startcenter)
+
+
+def show_until_ready(child, allow_startcenter=False, record=""):
+    """The prompt, until `child`'s Office shows a window. The desktop itself fades the prompt in and out. A fade
+    of our own never ended behind a maximised Office: a covered window gets no more frames to animate with."""
     if not Gtk.init_check()[0]:
         return 0
     popup = make_window()
     probe = subprocess.Popen([sys.executable, __file__, "--readiness-probe", str(child.pid),
-                              str(int(allow_startcenter))])
+                              str(int(allow_startcenter)), str(record)])
     started = monotonic()
     result = 0
-    leaving = False
 
     def update():
-        nonlocal result, leaving
-        if leaving:
-            return GLib.SOURCE_CONTINUE
+        nonlocal result
         status = child.poll()
         elapsed = monotonic() - started
         if status is not None or probe.poll() == 0 or elapsed >= GIVE_UP_AFTER:
             result = 0 if status is None else status
-            # The Office window is already mapping: let the prompt dissolve
-            # into it instead of vanishing. A prompt never shown just ends.
-            if popup.get_visible() and popup.get_opacity() > 0:
-                leaving = True
-                fade(popup, popup.get_opacity(), 0.0, FADE_OUT_MS, Gtk.main_quit)
-                return GLib.SOURCE_CONTINUE
             Gtk.main_quit()
             return GLib.SOURCE_REMOVE
         if elapsed >= SHOW_AFTER and not popup.get_visible():
-            popup.set_opacity(0.0)
             popup.show_all()
-            fade(popup, 0.0, 1.0, FADE_IN_MS)
         return GLib.SOURCE_CONTINUE
 
     def dismiss(*_):
@@ -258,6 +232,6 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) in (3, 4) and sys.argv[1] == "--readiness-probe":
-        raise SystemExit(readiness_probe(int(sys.argv[2]), len(sys.argv) == 4 and sys.argv[3] == "1"))
+    if len(sys.argv) == 5 and sys.argv[1] == "--readiness-probe":
+        raise SystemExit(readiness_probe(int(sys.argv[2]), sys.argv[3] == "1", sys.argv[4]))
     raise SystemExit(main())

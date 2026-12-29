@@ -19,7 +19,11 @@ typedef struct {
     GMenuModel *model;
     GActionGroup *actions;
     guint timer;
-    gboolean destroyed, describing, activating;
+    GtkWidget *body;
+    guint reveal_quiet, reveal_limit, reveal_tick;
+    gint64 mapped_at, drawn_at, reveal_at;
+    gdouble cover;
+    gboolean painted, destroyed, describing, activating;
     gchar *identity, *menu_signature;
     gchar *reported_title;
     gint geometry[5];
@@ -230,11 +234,21 @@ static void accent_restyle(void) {
     g_ptr_array_unref(widgets);
 }
 
+/* LibreOffice guards GTK with its own global lock and takes it in every GDK source. A plain GLib timeout, a
+ * D-Bus reply or a GSettings change runs on the main thread without it, while another thread may be inside
+ * GTK (a UNO client closing a document): that corrupted the heap. Every such entry point takes the lock. */
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+static void gui_lock(void) { gdk_threads_enter(); }
+static void gui_unlock(void) { gdk_threads_leave(); }
+G_GNUC_END_IGNORE_DEPRECATIONS
+
 static void accent_changed(GSettings *settings, gchar *key, gpointer data) {
     (void)key;
     (void)data;
+    gui_lock();
     accent_load(settings);
     accent_restyle();
+    gui_unlock();
 }
 
 static void accent_install(GSettings *settings, const char *sheet) {
@@ -355,6 +369,11 @@ static void destroyed(GtkWidget *widget, gpointer data) {
         header->timer = 0;
         g_source_remove(timer);
     }
+    /* The tick callback goes with its widget. */
+    header->body = NULL;
+    header->reveal_tick = 0;
+    g_clear_handle_id(&header->reveal_quiet, g_source_remove);
+    g_clear_handle_id(&header->reveal_limit, g_source_remove);
     g_cancellable_cancel(header->cancel);
     header_unref(header);
 }
@@ -540,6 +559,7 @@ static void geometry_reported(GObject *source, GAsyncResult *result, gpointer da
     g_clear_pointer(&reply, g_variant_unref);
     if (no_reader(error))
         geometry_retry_at = g_get_monotonic_time() + 30 * G_USEC_PER_SEC;
+    gui_lock();
     Header *header = report->header;
     header->reporting = FALSE;
     if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
@@ -556,6 +576,7 @@ static void geometry_reported(GObject *source, GAsyncResult *result, gpointer da
         }
     }
     header_unref(header);
+    gui_unlock();
     g_free(report->title);
     g_free(report);
 }
@@ -747,13 +768,12 @@ static void request_free(Request *request) {
 
 static void apply_description(Header *header, GVariant *states) {
     g_auto(HeaderCall) call = header_call(header);
-    if (!header_call_live(&call) || header->activating)
-        return;
-    disable_actions(header);
-    for (guint i = 0; states && header_call_live(&call) && !header->activating &&
-            i < G_N_ELEMENTS(commands); i++) {
+    /* Straight to the new state: switching a button off and on again at every poll restarted its transition
+     * and dropped the keyboard focus from it. */
+    for (guint i = 0; header_call_live(&call) && !header->activating && i < G_N_ELEMENTS(commands); i++) {
         gboolean enabled = FALSE;
-        g_variant_lookup(states, commands[i], "b", &enabled);
+        if (states)
+            g_variant_lookup(states, commands[i], "b", &enabled);
         if (call.buttons[i])
             gtk_widget_set_sensitive(call.buttons[i], enabled);
     }
@@ -762,7 +782,8 @@ static void apply_description(Header *header, GVariant *states) {
 static void described(GObject *source, GAsyncResult *result, gpointer data) {
     Request *request = data;
     Header *header = request->header;
-    g_auto(HeaderCall) call = header_call(header);
+    gui_lock();
+    HeaderCall call = header_call(header);
     GError *error = NULL;
     GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
     header->describing = FALSE;
@@ -776,7 +797,9 @@ static void described(GObject *source, GAsyncResult *result, gpointer data) {
     }
     g_clear_pointer(&reply, g_variant_unref);
     g_clear_error(&error);
+    header_call_clear(&call);
     request_free(request);
+    gui_unlock();
 }
 
 static void activated(GObject *source, GAsyncResult *result, gpointer data) {
@@ -786,7 +809,9 @@ static void activated(GObject *source, GAsyncResult *result, gpointer data) {
     request->header->activating = FALSE;
     g_clear_pointer(&reply, g_variant_unref);
     g_clear_error(&error);
+    gui_lock(); /* the last reference may release widgets */
     request_free(request);
+    gui_unlock();
 }
 
 static void clicked(GtkButton *button, gpointer data) {
@@ -844,8 +869,18 @@ static gboolean header_key(GtkWidget *window, GdkEventKey *event, gpointer data)
         return TRUE;
     }
     GtkWidget *focus = gtk_window_get_focus(GTK_WINDOW(window));
-    if (focus && gtk_widget_is_ancestor(focus, call.bar) && modifiers == 0 &&
-            (event->keyval == GDK_KEY_Escape || event->keyval == GDK_KEY_F6)) {
+    gboolean inside = focus && gtk_widget_is_ancestor(focus, call.bar);
+    /* LibreOffice takes Tab for its own controls, so the header walks its buttons itself. Past either end
+     * the focus returns to the document. */
+    gboolean back = event->keyval == GDK_KEY_ISO_Left_Tab ||
+        (event->keyval == GDK_KEY_Tab && modifiers == GDK_SHIFT_MASK);
+    gboolean walk = inside && (back || (event->keyval == GDK_KEY_Tab && modifiers == 0));
+    if (walk && gtk_widget_child_focus(call.bar, back ? GTK_DIR_TAB_BACKWARD : GTK_DIR_TAB_FORWARD))
+        return TRUE;
+    if (!header_call_live(&call))
+        return TRUE;
+    if (inside && (walk || (modifiers == 0 &&
+            (event->keyval == GDK_KEY_Escape || event->keyval == GDK_KEY_F6)))) {
         g_autoptr(GtkWidget) client = document_focus(gtk_bin_get_child(GTK_BIN(window)));
         if (client && header_call_live(&call)) {
             gtk_widget_set_can_focus(client, TRUE);
@@ -1038,8 +1073,114 @@ static void start_header_timer(Header *header, guint interval, GSourceFunc callb
     HeaderTimer *timer = g_new0(HeaderTimer, 1);
     timer->header = header_ref(header);
     timer->callback = callback;
-    timer->id = g_timeout_add_full(G_PRIORITY_DEFAULT, interval, header_timer_dispatch, timer, header_timer_free);
+    timer->id = gdk_threads_add_timeout_full(G_PRIORITY_DEFAULT, interval, header_timer_dispatch, timer, header_timer_free);
     header->timer = timer->id;
+}
+
+/* Opening a document without its unfinished frames.
+ *
+ * LibreOffice maps the window first and then loads, lays out and paints in steps; between them the screen
+ * showed font boxes floating over a sheet without its ribbon. A plain cover hides the body until LibreOffice
+ * has nothing left to do, and then fades away once. (A cover costs one blend a frame; fading the body itself
+ * composites it twice, which a 4K window cannot do smoothly.) A slow load shows its progress after
+ * REVEAL_LIMIT_MS whatever happens. */
+#define REVEAL_LIMIT_MS 2000
+#define REVEAL_FADE_US 140000
+
+static gboolean reveal_step(GtkWidget *window, GdkFrameClock *clock, gpointer data) {
+    (void)window;
+    Header *header = data;
+    if (!header->body)
+        return G_SOURCE_REMOVE;
+    gint64 now = gdk_frame_clock_get_frame_time(clock);
+    if (!header->reveal_at)
+        header->reveal_at = now;
+    gdouble left = 1 - CLAMP((gdouble)(now - header->reveal_at) / REVEAL_FADE_US, 0, 1);
+    header->cover = left * left * left;
+    gtk_widget_queue_draw(header->body);
+    if (left > 0)
+        return G_SOURCE_CONTINUE;
+    header->reveal_tick = 0;
+    return G_SOURCE_REMOVE;
+}
+
+static void reveal(Header *header) {
+    g_clear_handle_id(&header->reveal_quiet, g_source_remove);
+    g_clear_handle_id(&header->reveal_limit, g_source_remove);
+    if (!header->body || header->reveal_tick)
+        return;
+    gboolean animations = TRUE;
+    g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &animations, NULL);
+    if (animations)
+        header->reveal_tick = gtk_widget_add_tick_callback(header->window, reveal_step, header_ref(header),
+            header_unref);
+    else {
+        header->cover = 0;
+        gtk_widget_queue_draw(header->body);
+    }
+}
+
+static gboolean reveal_limit(gpointer data) {
+    Header *header = data;
+    header->reveal_limit = 0;
+    reveal(header);
+    return G_SOURCE_REMOVE;
+}
+
+/* Runs below LibreOffice's own idle work, so it is only reached when that is done. */
+static gboolean reveal_quiet(gpointer data) {
+    Header *header = data;
+    gint64 now = g_get_monotonic_time();
+    /* A window that never holds a document (the start centre) counts once it has been still for a while. */
+    if (!header->painted && now - MAX(header->drawn_at, header->mapped_at) < 400000)
+        return G_SOURCE_CONTINUE;
+    g_debug("body shown %d ms after the window", (gint)((now - header->mapped_at) / 1000));
+    header->reveal_quiet = 0;
+    reveal(header);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean reveal_drawn(GtkWidget *body, cairo_t *context, gpointer data) {
+    Header *header = data;
+    if (header->cover > 0) {
+        GdkRGBA colour = {0.145, 0.141, 0.176, 1}; /* the suite sheet's window colour */
+        gtk_style_context_lookup_color(gtk_widget_get_style_context(body), "chrome", &colour);
+        colour.alpha = header->cover;
+        gdk_cairo_set_source_rgba(context, &colour);
+        cairo_paint(context);
+    }
+    if (!header->reveal_quiet)
+        return FALSE;
+    header->drawn_at = g_get_monotonic_time();
+    /* A document's title arrives with its contents. */
+    const gchar *title = header->window ? gtk_window_get_title(GTK_WINDOW(header->window)) : NULL;
+    header->painted = title && strstr(title, " — LibreOffice ");
+    return FALSE;
+}
+
+static void reveal_mapped(GtkWidget *window, gpointer data) {
+    (void)window;
+    Header *header = data;
+    if (header->mapped_at || !header->body)
+        return;
+    header->mapped_at = g_get_monotonic_time();
+    header->reveal_quiet = gdk_threads_add_timeout_full(G_PRIORITY_LOW + 100, 10, reveal_quiet,
+        header_ref(header), header_unref);
+    header->reveal_limit = gdk_threads_add_timeout_full(G_PRIORITY_DEFAULT, REVEAL_LIMIT_MS, reveal_limit,
+        header_ref(header), header_unref);
+}
+
+static void reveal_body_gone(GtkWidget *body, gpointer data) {
+    (void)body;
+    ((Header *)data)->body = NULL;
+}
+
+static void reveal_install(Header *header, GtkWidget *body) {
+    header->body = body;
+    header->cover = 1;
+    connect_header(header->window, "map", G_CALLBACK(reveal_mapped), header, G_CONNECT_AFTER);
+    connect_header(body, "draw", G_CALLBACK(reveal_drawn), header, G_CONNECT_AFTER);
+    connect_header(body, "destroy", G_CALLBACK(reveal_body_gone), header, 0);
 }
 
 /* "Name — LibreOffice Module" becomes the study's "Name · Module" caption. */
@@ -1174,6 +1315,7 @@ static gboolean child_added(GSignalInvocationHint *hint, guint count,
     connect_header(window, "key-press-event", G_CALLBACK(header_key), header, 0);
     gtk_widget_show_all(header->bar);
     start_header_timer(header, 350, refresh);
+    reveal_install(header, child);
     connect_header(window, "draw", G_CALLBACK(chrome_draw), header, G_CONNECT_AFTER);
     return TRUE;
 }

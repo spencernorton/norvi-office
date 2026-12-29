@@ -16,6 +16,7 @@ gi.require_version("Atspi", "2.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Atspi, GdkPixbuf, GLib
 
+from actions import on_main
 from uno_utils import connect
 
 LAB = Path(os.environ["LAB_DIR"])
@@ -92,19 +93,22 @@ def stop():
     try:
         context = connect(record["pipe"], Path(record["profile"]))
         desktop = context.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", context)
-        components = desktop.Components.createEnumeration()
-        while components.hasMoreElements():
-            component = components.nextElement()
-            if hasattr(component, "setModified"):
-                component.setModified(False)
-            # A modified embedded object (a chart an agent made) still counts as a change, and terminate()
-            # would wait on the Save dialog forever. Closing through the API never asks.
-            if hasattr(component, "close"):
-                try:
-                    component.close(True)
-                except Exception:
-                    pass
-        desktop.terminate()
+
+        def close():
+            components = desktop.Components.createEnumeration()
+            while components.hasMoreElements():
+                component = components.nextElement()
+                if hasattr(component, "setModified"):
+                    component.setModified(False)
+                # A modified embedded object (a chart an agent made) still counts as a change, and terminate()
+                # would wait on the Save dialog forever. Closing through the API never asks.
+                if hasattr(component, "close"):
+                    try:
+                        component.close(True)
+                    except Exception:
+                        pass
+            desktop.terminate()
+        on_main(context.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", context), close, 20)
     except Exception:
         pass
     until = time.monotonic() + 20

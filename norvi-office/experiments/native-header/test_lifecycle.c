@@ -184,6 +184,7 @@ static void async_description_destroys_window(void) {
     GtkWidget *window;
     Header *header = fixture(&window);
     guint before = sensitivity_hits;
+    disable_actions(header); /* as a new header starts */
     g_signal_connect(header->buttons[0], "notify::sensitive", G_CALLBACK(close_when_enabled), window);
     GVariantBuilder builder;
     g_variant_builder_init(&builder, G_VARIANT_TYPE("a{sb}"));
@@ -456,7 +457,185 @@ static void opaque_draw_does_no_geometry_work(void) {
     g_object_unref(window);
 }
 
+static gdouble pump_until_shown(Header *header, guint milliseconds) {
+    for (guint i = 0; i < milliseconds / 5 && (header->reveal_quiet || header->reveal_tick); i++) {
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        g_usleep(5000);
+    }
+    return header->cover;
+}
+
+/* The body stays hidden while a document loads, and appears once it is painted. Nothing may leave it hidden. */
+static void body_appears_when_the_document_is_painted(void) {
+    GtkWidget *owned;
+    Header *header = fixture(&owned);
+    gtk_widget_hide(owned);
+    GtkWidget *body = gtk_grid_new();
+    gtk_container_add(GTK_CONTAINER(owned), body);
+    reveal_install(header, body);
+    g_assert_cmpfloat(header->cover, ==, 1);
+    gtk_window_set_title(GTK_WINDOW(owned), "Plan.ods — LibreOffice Calc");
+    gtk_widget_show_all(owned);
+    gint64 start = g_get_monotonic_time();
+    g_assert_cmpfloat(pump_until_shown(header, 4000), ==, 0);
+    g_assert_cmpint(g_get_monotonic_time() - start, <, 1500000);
+    g_assert_cmpuint(header->reveal_limit, ==, 0);
+    gtk_widget_destroy(owned);
+    g_object_unref(owned);
+}
+
+static void slow_load_shows_the_body_at_the_limit(void) {
+    GtkWidget *owned;
+    Header *header = fixture(&owned);
+    gtk_widget_hide(owned);
+    GtkWidget *body = gtk_grid_new();
+    gtk_container_add(GTK_CONTAINER(owned), body);
+    reveal_install(header, body);
+    gtk_widget_show_all(owned);
+    /* LibreOffice never gets to rest: only the limit is left. */
+    g_clear_handle_id(&header->reveal_quiet, g_source_remove);
+    gint64 start = g_get_monotonic_time();
+    while (header->reveal_limit || header->reveal_tick) {
+        g_assert_cmpint(g_get_monotonic_time() - start, <, 4000000);
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        g_usleep(5000);
+    }
+    g_assert_cmpfloat(header->cover, ==, 0);
+    g_assert_cmpint(g_get_monotonic_time() - start, >, 1500000);
+    gtk_widget_destroy(owned);
+    g_object_unref(owned);
+}
+
+static void closing_while_hidden_removes_the_timers(void) {
+    GtkWidget *owned;
+    Header *header = header_ref(fixture(&owned));
+    gtk_widget_hide(owned);
+    GtkWidget *body = gtk_grid_new();
+    gtk_container_add(GTK_CONTAINER(owned), body);
+    reveal_install(header, body);
+    gtk_widget_show_all(owned);
+    g_assert_cmpuint(header->reveal_quiet, !=, 0);
+    gtk_widget_destroy(owned);
+    g_assert_cmpuint(header->reveal_quiet, ==, 0);
+    g_assert_cmpuint(header->reveal_limit, ==, 0);
+    g_object_unref(owned);
+    header_unref(header);
+}
+
+static void count_state_changes(GtkWidget *widget, GtkStateFlags flags, gpointer data) {
+    (void)widget;
+    (void)flags;
+    (*(guint *)data)++;
+}
+
+/* The header asks for its buttons' state all the time; an unchanged answer must not touch them. */
+static void unchanged_description_leaves_buttons_alone(void) {
+    GtkWidget *owned;
+    Header *header = fixture(&owned);
+    GVariant *states = g_variant_ref_sink(g_variant_new_parsed("{'open': true, 'save': true}"));
+    apply_description(header, states);
+    g_assert_true(gtk_widget_get_sensitive(header->buttons[0]));
+    g_assert_false(gtk_widget_get_sensitive(header->buttons[2]));
+    guint changes = 0;
+    for (guint i = 0; i < G_N_ELEMENTS(header->buttons); i++)
+        g_signal_connect(header->buttons[i], "state-flags-changed", G_CALLBACK(count_state_changes), &changes);
+    apply_description(header, states);
+    g_assert_cmpuint(changes, ==, 0);
+    apply_description(header, NULL);
+    g_assert_false(gtk_widget_get_sensitive(header->buttons[0]));
+    g_variant_unref(states);
+    gtk_widget_destroy(owned);
+    g_object_unref(owned);
+}
+
+/* Tab from the main menu reaches every button of the header. */
+static void tab_walks_the_header(void) {
+    GtkWidget *owned;
+    Header *header = fixture(&owned);
+    /* Keys only arrive in a window that has the keyboard, and GTK moves the focus only there. */
+    for (guint i = 0; i < 200 && !gtk_window_has_toplevel_focus(GTK_WINDOW(owned)); i++) {
+        gdk_window_focus(gtk_widget_get_window(owned), GDK_CURRENT_TIME);
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        g_usleep(5000);
+    }
+    g_assert_true(gtk_window_has_toplevel_focus(GTK_WINDOW(owned)));
+    gtk_widget_set_sensitive(header->menu, TRUE);
+    gtk_widget_grab_focus(header->menu);
+    GdkEventKey back = {.type = GDK_KEY_PRESS, .keyval = GDK_KEY_ISO_Left_Tab, .state = GDK_SHIFT_MASK};
+    guint reached = 0;
+    for (guint press = 0; press < 5 && header_key(owned, &back, header); press++)
+        for (guint i = 0; i < G_N_ELEMENTS(header->buttons); i++)
+            if (gtk_window_get_focus(GTK_WINDOW(owned)) == header->buttons[i])
+                reached |= 1u << i;
+    g_assert_cmpuint(reached, ==, 31);
+    gtk_widget_destroy(owned);
+    g_object_unref(owned);
+}
+
+static gint lock_depth;
+static guint locked_calls, unlocked_calls;
+static guint lock_count;
+static void test_lock(void) { lock_depth++; lock_count++; }
+static void test_unlock(void) { lock_depth--; }
+
+static gboolean lock_probe(gpointer data) {
+    (void)data;
+    if (lock_depth > 0)
+        locked_calls++;
+    else
+        unlocked_calls++;
+    return G_SOURCE_REMOVE;
+}
+
+static void lock_probe_notify(GObject *object, GParamSpec *property, gpointer data) {
+    (void)object;
+    (void)property;
+    lock_probe(data);
+}
+
+/* LibreOffice's lock is what keeps other threads out of GTK: timers and replies must hold it. */
+static void timers_and_replies_hold_the_toolkit_lock(void) {
+    GtkWidget *owned;
+    Header *header = fixture(&owned);
+    locked_calls = unlocked_calls = 0;
+    start_header_timer(header, 1, lock_probe);
+    for (guint i = 0; i < 200 && !(locked_calls + unlocked_calls); i++) {
+        g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+    g_assert_cmpuint(locked_calls, ==, 1);
+    /* A failed Describe switches the buttons off, from a D-Bus callback. */
+    GError *error = NULL;
+    header->bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
+    g_assert_no_error(error);
+    g_signal_connect(header->buttons[0], "notify::sensitive", G_CALLBACK(lock_probe_notify), NULL);
+    header->describing = TRUE;
+    g_dbus_connection_call(header->bus, "org.freedesktop.DBus", "/", "org.freedesktop.DBus", "NoSuchMethod", NULL,
+        NULL, G_DBUS_CALL_FLAGS_NONE, 1000, NULL, described, request_new(header));
+    while (header->describing)
+        g_main_context_iteration(NULL, TRUE);
+    g_assert_cmpuint(locked_calls, ==, 2);
+    /* The Shell's answer to a geometry report may drop the last reference to a closed window. */
+    GeometryReport *report = g_new0(GeometryReport, 1);
+    report->header = header_ref(header);
+    header->reporting = TRUE;
+    g_dbus_connection_call(header->bus, "org.freedesktop.DBus", "/", "org.freedesktop.DBus", "NoSuchMethod", NULL,
+        NULL, G_DBUS_CALL_FLAGS_NONE, 1000, NULL, geometry_reported, report);
+    guint before = lock_count;
+    while (header->reporting)
+        g_main_context_iteration(NULL, TRUE);
+    g_assert_cmpuint(lock_count, >, before);
+    g_assert_cmpuint(unlocked_calls, ==, 0);
+    g_assert_cmpint(lock_depth, ==, 0);
+    gtk_widget_destroy(owned);
+    g_object_unref(owned);
+}
+
 int main(int argc, char **argv) {
+    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+    gdk_threads_set_lock_functions(test_lock, test_unlock);
+    gdk_threads_init();
+    G_GNUC_END_IGNORE_DEPRECATIONS
     g_test_init(&argc, &argv, NULL);
     /* Missing display is a failed native check, never a successful skip. */
     g_assert_true(gtk_init_check(&argc, &argv));
@@ -474,5 +653,11 @@ int main(int argc, char **argv) {
     g_test_add_func("/native-header/lifecycle/menu-anchor-notify-destroy", menu_anchor_notification_closes_owner);
     g_test_add_func("/native-header/lifecycle/accent-follows-setting", accent_follows_desktop_setting);
     g_test_add_func("/native-header/lifecycle/opaque-draw-no-geometry", opaque_draw_does_no_geometry_work);
+    g_test_add_func("/native-header/reveal/painted", body_appears_when_the_document_is_painted);
+    g_test_add_func("/native-header/reveal/limit", slow_load_shows_the_body_at_the_limit);
+    g_test_add_func("/native-header/reveal/closed", closing_while_hidden_removes_the_timers);
+    g_test_add_func("/native-header/lifecycle/steady-buttons", unchanged_description_leaves_buttons_alone);
+    g_test_add_func("/native-header/lifecycle/tab-walk", tab_walks_the_header);
+    g_test_add_func("/native-header/lifecycle/toolkit-lock", timers_and_replies_hold_the_toolkit_lock);
     return g_test_run();
 }

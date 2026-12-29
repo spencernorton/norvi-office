@@ -106,6 +106,8 @@ CATEGORIES = (
             text("email", "Email", "/org.openoffice.UserProfile/Data", "mail"),
         ), "Comments, tracked changes and document properties show this name."),
         Group("Starting Office", (
+            Setting("ready", "Keep Office ready", "ready",
+                    subtitle="Starts Office at login without a window, so documents open faster. Uses about 160 MB"),
             switch("tips", "Show a tip when Office starts", COMMON + "/Misc", "ShowTipOfTheDay"),
             number("recent", "Recent documents", COMMON + "/History", "PickListSize", 0, 100,
                    "How many File ▸ Recent lists"),

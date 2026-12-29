@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "norvi-office/experiments/settings"
-KINDS = {"switch", "choice", "number", "text", "folder", "action", "motion", "tidy", "agent_mode", "agent_scripts",
+KINDS = {"switch", "choice", "number", "text", "folder", "action", "motion", "ready", "tidy", "agent_mode", "agent_scripts",
          "agent_documents", "agent_clients"}
 
 

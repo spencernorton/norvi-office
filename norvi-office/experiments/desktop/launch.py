@@ -28,6 +28,7 @@ from calc_ribbon import prepare, preview_package, SHORTCUTS  # noqa: E402
 import accents  # noqa: E402
 
 APPS = ("writer", "calc", "impress", "draw", "base", "math", "startcenter")
+READY = "ready"  # not an application: the engine without a window, so that the first document opens faster
 
 
 def service_pipe(profile, stage="runtime"):
@@ -38,10 +39,42 @@ def service_bus(profile):
     return "dev.norvi.OfficeHeader.Desktop.p" + sha256(profile.resolve().as_uri().encode()).hexdigest()[:20]
 
 
-def qualified():
-    contract = json.loads((SHARE / "compatibility.json").read_text())["experimental_native_adapter"]
+ENGINE = (Path("/usr/lib/libreoffice/program/libmergedlo.so"), Path("/usr/bin/gnome-shell"))
+
+
+def state_root():
+    return Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "norvi-office/desktop"
+
+
+def versions():
+    """The engine's and the Shell's version. Asking them takes longer than the rest of the launcher, so the
+    answer is kept until a package update replaces either file."""
+    kept = state_root() / "engine.json"
+    try:
+        files = [[str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino]
+                 for path in ENGINE for stat in (path.stat(),)]
+    except OSError:
+        files = None  # an engine installed elsewhere is asked every time
+    try:
+        record = json.loads(kept.read_text())
+        if files and record["files"] == files:
+            return record["office"], record["shell"]
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
     office = subprocess.check_output(["libreoffice", "--version"], text=True).split()[1]
     shell = subprocess.check_output(["gnome-shell", "--version"], text=True).split()[-1].split(".")[0]
+    if files:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            kept.write_text(json.dumps({"files": files, "office": office, "shell": shell}) + "\n")
+        except OSError:
+            pass  # asked again next time
+    return office, shell
+
+
+def qualified():
+    contract = json.loads((SHARE / "compatibility.json").read_text())["experimental_native_adapter"]
+    office, shell = versions()
     return office in contract["libreoffice_versions"] and shell in contract["gnome_shell_versions"]
 
 
@@ -53,7 +86,9 @@ def command(app, files, profile=None, pipe=None):
         args.append("-env:UserInstallation=" + profile.as_uri())
     if pipe:
         args.append(f"--accept=pipe,name={pipe};urp;")
-    if app != "startcenter":
+    if app == READY:
+        args.append("--nodefault")
+    elif app != "startcenter":
         args.append("--" + app)
     args.extend(target if urlsplit(target).scheme else str(Path(target).expanduser().resolve()) for target in files)
     return args
@@ -73,8 +108,8 @@ def presentation_revision(accent=accents.DEFAULT):
 
     The accent is an input: a new desktop accent refreshes the tinted icons.
     """
-    # v2: a refresh also clears the engine's rendered icons, so each profile refreshes once more.
-    digest = sha256(b"norvi-desktop-presentation-v2\0")
+    # v3: packages count by their entries' checksums; unpacking the icon theme on every launch took 60 ms.
+    digest = sha256(b"norvi-desktop-presentation-v3\0")
 
     def add(name, contents):
         for value in (name.encode(), contents):
@@ -88,8 +123,8 @@ def presentation_revision(accent=accents.DEFAULT):
     for name, path in (("preset", SHARE / "extensions/NorviGlass.oxt"),
                        ("official-icons", calc_ribbon.SYSTEM_ICONS), *extras()):
         with ZipFile(path) as archive:
-            for entry in sorted(archive.namelist()):
-                add(name + "/" + entry, archive.read(entry))
+            for entry in sorted(archive.infolist(), key=lambda item: item.filename):
+                add(name + "/" + entry.filename, b"%d %d" % (entry.CRC, entry.file_size))
     return digest.hexdigest()
 
 
@@ -402,11 +437,64 @@ def ensure_helpers(root, record, env):
     return record
 
 
+def shown_frame(desktop):
+    """The first Office window on screen, a document's or the start centre's. The desktop's "current" one would
+    not do: it is none while another window has the keyboard, and the start centre never counts as one."""
+    try:
+        frames = desktop.getFrames()
+        for index in range(frames.getCount()):
+            frame = frames.getByIndex(index)
+            if frame.getContainerWindow().isVisible():
+                return frame
+    except Exception:
+        pass  # a window opened or closed meanwhile; the caller looks again
+    return None
+
+
+def first_window(root, context, frame):
+    """Start a new profile without the side panel. Initial default only: later sidebar choices persist."""
+    from actions import Status, on_main
+    import uno
+
+    class Sidebar(Status):
+        visible = None
+
+        def statusChanged(self, event):
+            self.visible = event.State if event.IsEnabled else None
+
+    url = uno.createUnoStruct("com.sun.star.util.URL")
+    url.Complete = ".uno:Sidebar"
+    transformer = context.ServiceManager.createInstanceWithContext("com.sun.star.util.URLTransformer", context)
+    _, url = transformer.parseStrict(url)
+    helper = context.ServiceManager.createInstanceWithContext("com.sun.star.frame.DispatchHelper", context)
+
+    def hide_sidebar():
+        dispatch = frame.queryDispatch(url, "", 0)
+        if dispatch is None:
+            return False  # Base has no sidebar: the first window that has one sets the default
+        listener = Sidebar()
+        dispatch.addStatusListener(listener, url)
+        dispatch.removeStatusListener(listener, url)
+        if listener.visible is True:
+            helper.executeDispatch(frame, ".uno:Sidebar", "", 0, ())
+        return True
+    try:
+        done = on_main(context.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", context),
+                       hide_sidebar, 10)
+    except TimeoutError:
+        done = False  # Office is busy: the next start's first window sets the default
+    if done:
+        (root / "first-window.json").write_text('{"configured":true}\n')
+
+
 def launch(app, files):
+    root = state_root()
+    if app == READY and not (root / "first-window.json").exists():
+        return {"ready": False, "reason": "Office has not been opened yet"}  # its first window sets the defaults
     if not qualified():
-        subprocess.Popen(command(app, files), start_new_session=True)
+        if app != READY:
+            subprocess.Popen(command(app, files), start_new_session=True)
         return {"native": False, "reason": "unsupported engine or desktop"}
-    root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "norvi-office/desktop"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / "launch.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -445,7 +533,12 @@ def launch(app, files):
             connect(record["pipe"], profile)
             env["NORVI_OFFICE_HEADER_BUS"] = record.get("bus", "dev.norvi.OfficeHeader.Desktop")
             ensure_helpers(root, record, env)
-            subprocess.Popen(command(app, files, profile), env=env, start_new_session=True)
+            if app == READY:
+                return {"native": True, "reused": True, "profile": str(profile)}
+            # It lives as long as a dialog it opens, so it must not hold the caller's output open.
+            with (root / "office.log").open("a") as log:
+                subprocess.Popen(command(app, files, profile), env=env, stdout=log, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
             return {"native": True, "reused": True, "profile": str(profile)}
         if (root / "running.json").exists():
             previous = json.loads((root / "running.json").read_text())
@@ -466,38 +559,18 @@ def launch(app, files):
         (root / "running.json").write_text(json.dumps(result) + "\n")
         context = connect(pipe, profile)
         ensure_helpers(root, result, env)
+        if app == READY:
+            return result
         desktop = context.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", context)
+        first = not (root / "first-window.json").exists()
         until = time.monotonic() + 20
         while time.monotonic() < until:
-            doc = desktop.getCurrentComponent()
-            if doc is not None and hasattr(doc, "getCurrentController"):
-                frame = doc.getCurrentController().getFrame()
-                # Initial defaults only; subsequent user sidebar choices persist.
-                if not (root / "first-window.json").exists():
-                    from actions import Status
-                    import uno
-
-                    class Sidebar(Status):
-                        visible = None
-
-                        def statusChanged(self, event):
-                            self.visible = event.State if event.IsEnabled else None
-
-                    url = uno.createUnoStruct("com.sun.star.util.URL")
-                    url.Complete = ".uno:Sidebar"
-                    transformer = context.ServiceManager.createInstanceWithContext("com.sun.star.util.URLTransformer", context)
-                    _, url = transformer.parseStrict(url)
-                    dispatch = frame.queryDispatch(url, "", 0)
-                    if dispatch is None:
-                        break  # Base has no sidebar: the first window that has one sets the default
-                    listener = Sidebar()
-                    dispatch.addStatusListener(listener, url)
-                    dispatch.removeStatusListener(listener, url)
-                    if listener.visible is True:
-                        context.ServiceManager.createInstanceWithContext("com.sun.star.frame.DispatchHelper", context).executeDispatch(frame, ".uno:Sidebar", "", 0, ())
-                    (root / "first-window.json").write_text('{"configured":true}\n')
+            frame = shown_frame(desktop)
+            if frame is not None and (not first or frame.getController() is not None):
+                if first:
+                    first_window(root, context, frame)
                 break
-            time.sleep(.1)
+            time.sleep(.05)
         return result
 
 
@@ -506,15 +579,22 @@ def main():
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--app", choices=APPS, default="startcenter")
+    parser.add_argument("--ready", action="store_true", help="Start Office without a window")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
+    if args.ready:
+        print(json.dumps(launch(READY, [])))
+        return None
     if not args.worker:
+        # The worker first: loading GTK for the prompt must not delay Office.
+        worker = subprocess.Popen([sys.executable, str(HERE / "launch.py"), "--worker", "--app", args.app,
+                                   "--", *args.files], start_new_session=True)
         spec = importlib.util.spec_from_file_location("office_loading", SHARE / "startup/launch.py")
         startup = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(startup)
         startup.GIVE_UP_AFTER = 30
-        return startup.launch([sys.executable, str(HERE / "launch.py"), "--worker", "--app", args.app,
-                               "--", *args.files], allow_startcenter=args.app == "startcenter")
+        return startup.show_until_ready(worker, allow_startcenter=args.app == "startcenter",
+                                        record=state_root() / "running.json")
     try:
         print(json.dumps(launch(args.app, args.files)))
     except Exception as error:
